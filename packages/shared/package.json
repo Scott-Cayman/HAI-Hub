@@ -1,0 +1,10 @@
+{
+  "name": "@agenthub/shared",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "build": "tsc --noEmit", "typecheck": "tsc --noEmit" },
+  "dependencies": { "@agenthub/agent-os": "workspace:*" },
+  "devDependencies": { "typescript": "6.0.3" }
+}

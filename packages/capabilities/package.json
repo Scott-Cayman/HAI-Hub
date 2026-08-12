@@ -1,0 +1,14 @@
+{
+  "name": "@agenthub/capabilities",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "build": "tsc --noEmit", "typecheck": "tsc --noEmit" },
+  "dependencies": {
+    "@agenthub/model-router": "workspace:*",
+    "@agenthub/storage": "workspace:*",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": { "typescript": "6.0.3" }
+}

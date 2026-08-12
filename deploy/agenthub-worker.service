@@ -1,0 +1,21 @@
+[Unit]
+Description=AgentHub production workflow worker
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=agenthub
+Group=agenthub
+WorkingDirectory=/opt/agenthub
+EnvironmentFile=/opt/agenthub/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/local/bin/pnpm --filter @agenthub/worker start
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
+

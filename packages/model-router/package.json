@@ -1,0 +1,15 @@
+{
+  "name": "@agenthub/model-router",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "build": "tsc --noEmit", "typecheck": "tsc --noEmit" },
+  "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.36",
+    "@ai-sdk/openai": "^4.0.36",
+    "ai": "^7.0.58",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": { "typescript": "6.0.3" }
+}

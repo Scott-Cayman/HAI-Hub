@@ -21,7 +21,18 @@ type StageDraft = {
   enabled: boolean;
   sortOrder: number;
 };
-const iconMap = { web_search: Search, image_generation: Image, file_read: FileText, knowledge_retrieval: FileSearch, structured_output: Sparkles };
+const iconMap = {
+  web_search: Search,
+  image_generation: Image,
+  file_read: FileText,
+  knowledge_retrieval: FileSearch,
+  structured_output: Sparkles,
+  gpt_web_search: Search,
+  gpt_image_generation: Image,
+  gpt_file_read: FileText,
+  gpt_knowledge_retrieval: FileSearch,
+  gpt_structured_output: Sparkles
+};
 const emptyStage: StageDraft = { name: "", description: "", nodeType: "agent_task", defaultEmployeeId: null, requiredCapabilities: [], defaultInstruction: "", requiresHumanConfirmation: false, enabled: true, sortOrder: 100 };
 
 export default function CapabilitiesPage() {
@@ -48,7 +59,7 @@ export default function CapabilitiesPage() {
           {stages.isLoading && <div className="loading-shimmer" />}
           {stages.data?.map((stage, index) => <article key={stage.id} className={!stage.enabled ? "is-disabled" : ""}>
             <span className={`stage-order stage-type-${stage.nodeType}`}>{String(index + 1).padStart(2, "0")}</span>
-            <div><header><strong>{stage.name}</strong><i>{stage.nodeType === "human_confirmation" ? "人工协作" : stage.nodeType === "manager" ? "Manager" : "AI 执行"}</i></header><p>{stage.description}</p><footer><span><Bot size={12} /> {stage.defaultEmployee?.name ?? "由项目指定员工"}</span><span>{stage.requiredCapabilities.length} 项能力</span><span>{stage.requiresHumanConfirmation ? "需人工确认" : "自动流转"}</span></footer></div>
+            <div><header><strong>{stage.name}</strong><i>{stage.nodeType === "human_confirmation" ? "人工协作" : stage.nodeType === "manager" ? "PM 协调" : "AI 执行"}</i></header><p>{stage.description}</p><footer><span><Bot size={12} /> {stage.defaultEmployee?.name ?? "由项目指定员工"}</span><span>{stage.requiredCapabilities.length} 项能力</span><span>{stage.requiresHumanConfirmation ? "需人工确认" : "自动流转"}</span></footer></div>
             <button type="button" aria-label={`编辑${stage.name}`} onClick={() => setDraft({ id: stage.id, name: stage.name, description: stage.description, nodeType: stage.nodeType, defaultEmployeeId: stage.defaultEmployeeId ?? null, requiredCapabilities: stage.requiredCapabilities, defaultInstruction: stage.defaultInstruction, requiresHumanConfirmation: stage.requiresHumanConfirmation, enabled: stage.enabled, sortOrder: stage.sortOrder })}><Pencil size={15} /></button>
           </article>)}
         </div>
@@ -71,7 +82,7 @@ function StageEditor({ draft, capabilities, employees, pending, onChange, onCanc
     <header><div><p>{draft.id ? "EDIT WORK STAGE" : "NEW WORK STAGE"}</p><h3>{draft.id ? "编辑工作环节" : "新建工作环节"}</h3></div><button type="button" onClick={onCancel}>取消</button></header>
     <label>环节名称<input value={draft.name} onChange={(event) => patch({ name: event.target.value })} placeholder="例如：第二轮视觉需求整理" /></label>
     <label>环节说明<textarea rows={2} value={draft.description} onChange={(event) => patch({ description: event.target.value })} placeholder="说明这个环节要解决什么问题" /></label>
-    <div className="stage-editor-pair"><label>执行方式<select value={draft.nodeType} onChange={(event) => { const nodeType = event.target.value as StageDraft["nodeType"]; patch({ nodeType, requiresHumanConfirmation: nodeType === "human_confirmation", defaultEmployeeId: nodeType === "human_confirmation" ? null : draft.defaultEmployeeId }); }}><option value="agent_task">AI 员工执行</option><option value="manager">Manager 协调</option><option value="human_confirmation">人工协作</option></select></label><label>默认负责人<select value={draft.defaultEmployeeId ?? ""} disabled={draft.nodeType === "human_confirmation"} onChange={(event) => patch({ defaultEmployeeId: event.target.value || null })}><option value="">项目中再指定</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name} · {employee.role}</option>)}</select></label></div>
+    <div className="stage-editor-pair"><label>执行方式<select value={draft.nodeType} onChange={(event) => { const nodeType = event.target.value as StageDraft["nodeType"]; patch({ nodeType, requiresHumanConfirmation: nodeType === "human_confirmation", defaultEmployeeId: nodeType === "human_confirmation" ? null : draft.defaultEmployeeId }); }}><option value="agent_task">AI 员工执行</option><option value="manager">PM 协调</option><option value="human_confirmation">人工协作</option></select></label><label>默认负责人<select value={draft.defaultEmployeeId ?? ""} disabled={draft.nodeType === "human_confirmation"} onChange={(event) => patch({ defaultEmployeeId: event.target.value || null })}><option value="">项目中再指定</option>{employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.name} · {employee.role}</option>)}</select></label></div>
     <fieldset><legend>执行所需能力</legend><div className="stage-capability-options">{capabilities.filter((capability) => capability.enabled).map((capability) => <label key={capability.key}><input type="checkbox" checked={draft.requiredCapabilities.includes(capability.key)} onChange={(event) => patch({ requiredCapabilities: event.target.checked ? [...draft.requiredCapabilities, capability.key] : draft.requiredCapabilities.filter((key) => key !== capability.key) })} /><span>{capability.name}</span></label>)}</div></fieldset>
     <label>默认任务要求<textarea rows={4} value={draft.defaultInstruction} onChange={(event) => patch({ defaultInstruction: event.target.value })} placeholder="告诉员工这一环节的标准完成要求和输出规范" /></label>
     <div className="stage-editor-flags"><label><input type="checkbox" checked={draft.requiresHumanConfirmation} onChange={(event) => patch({ requiresHumanConfirmation: event.target.checked })} /><span><strong>完成后需要人工确认</strong><small>员工完成后暂停流程，等待负责人判断。</small></span></label><label><input type="checkbox" checked={draft.enabled} onChange={(event) => patch({ enabled: event.target.checked })} /><span><strong>在项目画布中启用</strong><small>停用后不再出现在常用工作环节中。</small></span></label></div>

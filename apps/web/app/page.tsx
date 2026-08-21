@@ -14,10 +14,10 @@ import {
 import { ProductPage } from "@/components/app-shell";
 
 const flow = [
-  { label: "Brief 分析", meta: "Manager 中枢", icon: Upload, tone: "blue" },
+  { label: "理解 Brief", meta: "项目 PM", icon: Upload, tone: "blue" },
   { label: "视觉需求整理", meta: "策划师 A", icon: ImageIcon, tone: "lilac" },
   { label: "图片生成", meta: "设计师 A", icon: Sparkles, tone: "mint" },
-  { label: "Manager 汇报", meta: "Manager 中枢", icon: Bot, tone: "mint" },
+  { label: "阶段汇报", meta: "项目 PM", icon: Bot, tone: "mint" },
   { label: "人工确认", meta: "由你完成", icon: UserRound, tone: "peach" },
   { label: "正式交付", meta: "执行经理", icon: CheckSquare2, tone: "blue" }
 ] as const;
@@ -67,12 +67,12 @@ export default function HomePage() {
         <section className="home-studio-lower">
           <article className="home-brief-entry surface">
             <span className="studio-icon-tile"><Upload size={20} /></span>
-            <div><h2>从一份 Brief 开始</h2><p>粘贴项目目标或上传 PDF，Manager 会梳理需求并生成可执行工作流。</p></div>
+            <div><h2>从一份 Brief 开始</h2><p>粘贴项目目标，或上传 PDF、Office、图片等资料，PM 会在统一解析后组建团队并生成可执行工作计划。</p></div>
             <Link href="/projects/new">描述你的项目目标、受众与交付物… <ArrowRight size={18} /></Link>
           </article>
           <article className="home-manager-card surface">
             <span><Sparkles size={22} /></span>
-            <div><p>MANAGER ONLINE</p><h2>Manager 中枢已就绪</h2><small>负责理解需求、协调员工、汇总成果与推动流转。</small></div>
+            <div><p>PROJECT MANAGER ONLINE</p><h2>项目 PM 已就绪</h2><small>负责理解需求、组建团队、接收汇报与推动关键决策。</small></div>
             <Link href="/employees">查看团队</Link>
           </article>
         </section>

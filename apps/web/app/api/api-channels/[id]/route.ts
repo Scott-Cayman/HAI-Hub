@@ -5,8 +5,8 @@ import { jsonNotFound, routeError } from "@/lib/server";
 const patchSchema = z.object({
   key: z.string().trim().min(2).max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).optional(),
   name: z.string().trim().min(2).max(80).optional(),
-  platform: z.enum(["openai", "ollama", "anthropic", "custom"]).optional(),
-  capabilities: z.array(z.enum(["text", "vision", "image", "embedding", "rerank", "audio", "tools", "other"])).min(1).optional(),
+  platform: z.enum(["openai", "ollama", "anthropic", "gpt_fastapi", "metaso", "custom"]).optional(),
+  capabilities: z.array(z.enum(["text", "vision", "image", "embedding", "rerank", "audio", "tools", "other", "web_search", "gpt_web_search", "gpt_image_generation", "gpt_file_read", "gpt_knowledge_retrieval", "gpt_structured_output"])).min(1).optional(),
   baseUrl: z.url().refine((value) => /^https?:\/\//i.test(value), "只支持 HTTP 或 HTTPS").optional(),
   authType: z.enum(["none", "bearer", "x-api-key", "api-key-header"]).optional(),
   authHeaderName: z.string().trim().max(80).optional().nullable(),

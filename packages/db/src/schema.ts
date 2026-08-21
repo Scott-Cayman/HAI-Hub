@@ -2,7 +2,7 @@ import { bigint, boolean, index, integer, jsonb, pgEnum, pgTable, primaryKey, te
 
 export const employeeStatusEnum = pgEnum("employee_status", ["draft", "active", "inactive", "archived"]);
 export const workflowStatusEnum = pgEnum("workflow_status", ["draft", "published", "archived"]);
-export const runStatusEnum = pgEnum("run_status", ["queued", "running", "waiting_human", "completed", "failed", "canceled"]);
+export const runStatusEnum = pgEnum("run_status", ["queued", "running", "pausing", "paused", "waiting_human", "completed", "failed", "canceled"]);
 export const nodeRunStatusEnum = pgEnum("node_run_status", ["waiting", "running", "completed", "waiting_human", "failed", "disabled"]);
 export const decisionActionEnum = pgEnum("decision_action", ["approve", "request_changes", "reject", "regenerate"]);
 export const patchStatusEnum = pgEnum("patch_status", ["proposed", "applied", "rejected"]);
@@ -52,6 +52,14 @@ export const apiChannels = pgTable("api_channels", {
   lastTestedAt: timestamp("last_tested_at", { withTimezone: true }),
   ...createdUpdated
 }, (table) => [index("api_channels_platform_idx").on(table.platform, table.enabled)]);
+
+export const runtimeWorkers = pgTable("runtime_workers", {
+  workerId: text("worker_id").primaryKey(),
+  status: text("status").notNull().default("online"),
+  metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}).notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).defaultNow().notNull()
+}, (table) => [index("runtime_workers_last_seen_idx").on(table.lastSeenAt)]);
 
 export const aiEmployees = pgTable("ai_employees", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -120,6 +128,46 @@ export const projects = pgTable("projects", {
   ...createdUpdated
 }, (table) => [index("projects_owner_idx").on(table.ownerId)]);
 
+export const documentParseJobs = pgTable("document_parse_jobs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ownerId: uuid("owner_id").notNull().references(() => users.id),
+  projectId: uuid("project_id").references(() => projects.id, { onDelete: "set null" }),
+  sourceName: text("source_name").notNull(),
+  sourceMimeType: text("source_mime_type").notNull(),
+  sourceSize: integer("source_size").notNull(),
+  sourceStorageKey: text("source_storage_key").notNull(),
+  parsedStorageKey: text("parsed_storage_key"),
+  provider: text("provider").notNull().default("mineru"),
+  providerTaskId: text("provider_task_id"),
+  providerDataId: text("provider_data_id"),
+  modelVersion: text("model_version").notNull().default("vlm"),
+  status: text("status").notNull().default("uploaded"),
+  progress: jsonb("progress").$type<Record<string, unknown>>().default({}).notNull(),
+  error: text("error"),
+  ...createdUpdated
+}, (table) => [
+  index("document_parse_jobs_owner_idx").on(table.ownerId, table.createdAt),
+  index("document_parse_jobs_project_idx").on(table.projectId, table.createdAt),
+  index("document_parse_jobs_status_idx").on(table.status, table.updatedAt)
+]);
+
+export const gptCapabilitySessions = pgTable("gpt_capability_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  channelId: uuid("channel_id").notNull().references(() => apiChannels.id, { onDelete: "cascade" }),
+  projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  employeeVersionId: uuid("employee_version_id").references(() => aiEmployeeVersions.id, { onDelete: "set null" }),
+  agentKey: text("agent_key").notNull(),
+  capabilityKey: text("capability_key").notNull(),
+  remoteSessionId: text("remote_session_id").notNull(),
+  providerThreadId: text("provider_thread_id"),
+  status: text("status").notNull().default("active"),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }).defaultNow().notNull(),
+  ...createdUpdated
+}, (table) => [
+  uniqueIndex("gpt_capability_session_scope_unique").on(table.channelId, table.projectId, table.agentKey, table.capabilityKey),
+  index("gpt_capability_sessions_project_idx").on(table.projectId, table.lastUsedAt)
+]);
+
 export const workflowDefinitions = pgTable("workflow_definitions", {
   id: uuid("id").primaryKey().defaultRandom(),
   projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
@@ -163,17 +211,47 @@ export const projectRuns = pgTable("project_runs", {
   projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
   workflowVersionId: uuid("workflow_version_id").notNull().references(() => workflowVersions.id),
   status: runStatusEnum("status").notNull().default("queued"),
-  runtimeMode: text("runtime_mode").notNull().default("mock"),
+  runtimeMode: text("runtime_mode").notNull().default("real"),
   currentNodeKey: text("current_node_key"),
   cursor: integer("cursor").notNull().default(0),
   context: jsonb("context").$type<Record<string, unknown>>().default({}).notNull(),
   error: text("error"),
   lockedAt: timestamp("locked_at", { withTimezone: true }),
   lockedBy: text("locked_by"),
+  pauseRequestedAt: timestamp("pause_requested_at", { withTimezone: true }),
+  pausedAt: timestamp("paused_at", { withTimezone: true }),
+  resumedAt: timestamp("resumed_at", { withTimezone: true }),
   startedAt: timestamp("started_at", { withTimezone: true }),
   completedAt: timestamp("completed_at", { withTimezone: true }),
   ...createdUpdated
 }, (table) => [index("project_runs_queue_idx").on(table.status, table.createdAt)]);
+
+export const projectTasks = pgTable("project_tasks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  runId: uuid("run_id").notNull().references(() => projectRuns.id, { onDelete: "cascade" }),
+  projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  parentTaskId: uuid("parent_task_id"),
+  taskKey: text("task_key").notNull(),
+  nodeKey: text("node_key"),
+  sequence: integer("sequence").notNull().default(0),
+  title: text("title").notNull(),
+  objective: text("objective").notNull().default(""),
+  assigneeEmployeeId: uuid("assignee_employee_id").references(() => aiEmployees.id),
+  assigneeEmployeeVersionId: uuid("assignee_employee_version_id").references(() => aiEmployeeVersions.id),
+  assigneeNameSnapshot: text("assignee_name_snapshot"),
+  status: text("status").notNull().default("planned"),
+  acceptanceStatus: text("acceptance_status").notNull().default("pending"),
+  acceptanceCriteria: jsonb("acceptance_criteria").$type<string[]>().default([]).notNull(),
+  acceptanceEvidence: jsonb("acceptance_evidence").$type<Record<string, unknown>>().default({}).notNull(),
+  acceptanceNote: text("acceptance_note"),
+  dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  ...createdUpdated
+}, (table) => [
+  uniqueIndex("project_tasks_run_key_unique").on(table.runId, table.taskKey),
+  index("project_tasks_run_sequence_idx").on(table.runId, table.sequence)
+]);
 
 export const nodeRuns = pgTable("node_runs", {
   id: uuid("id").primaryKey().defaultRandom(),

@@ -11,5 +11,4 @@
 7. 观察设计师生成 V2 Artifact，再次进入确认。
 8. 通过后 Run 完成，Deliverable 归档。
 
-Mock 与 Real 使用相同的 Workflow、Run、Event、Artifact 和 HumanDecision 路径。
-
+演示与生产均使用真实 Workflow、Run、Event、Artifact 和 HumanDecision 路径；不可用的模型渠道会显式失败，不会回退为 Mock 成果。

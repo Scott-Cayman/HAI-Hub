@@ -13,7 +13,7 @@
 | 6 Database | DONE | PostgreSQL/pgvector、Drizzle Schema、SQL migration、seed、repository |
 | 7 AgentOS Domain | DONE | Zod Schema、图验证、真实 Edge Mapping、ContextPackage、GraphPatch、lineage、单测 |
 | 8 Runtime | DONE | 独立 Worker、LangGraph StateGraph、PostgreSQL checkpointer、节点重试/人工重试、interrupt / resume、陈旧任务恢复 |
-| 9 Model Provider | DONE | OpenAI / Ollama 员工级路由、实时模型目录、Gemma 结构化修复、Mock/Real、Model Usage 审计 |
+| 9 Model Provider | DONE | OpenAI / Ollama 员工级路由、实时模型目录、Gemma 结构化修复、真实渠道回退记录、Model Usage 审计 |
 | 10 Manager | DONE | 项目理解、推荐工作流、派工、汇报、GraphPatch 建议 |
 | 11 Demo Employees | DONE | Manager、策划师 A、设计师 A 等版本化 Seed |
 | 12 Image Generation | DONE | OpenAI-compatible 图像中转已配置并完成真实 PNG 生成；密钥仅保存在服务器受限环境文件 |
@@ -28,7 +28,7 @@
 - `pnpm build`：通过，Next.js 生产构建成功
 - `pnpm test:e2e`：2 项通过（1440px、1920px），覆盖创建项目 → 画布 → 执行 → V1 图片 → 修改反馈 → V2 图片 → 再次人工确认 → 完成，并验证反馈进入 V2 Prompt
 - Edge Mapping 生产验收：逐节点 `input_snapshot` 仅保存显式 `ContextPackage`；V2 图片正确引用 V1，`supersedes_artifact_id` 与输入产物血缘均已核对
-- Model Usage 生产验收：单次完整修改闭环记录 5 次调用、2 张图片及累计延迟；Mock Provider / Model 均可审计
+- Model Usage 生产验收：完整闭环记录真实调用、图片数量、Token 与累计延迟；渠道回退原因和实际 Provider / Model 均可审计
 - Ollama 生产验收：`192.168.8.151:11434` 运行 0.20.5，AgentHub 服务端可直连；17 个现有模型实时可见，嵌入/重排模型不可选为员工主模型
 - Gemma 生产闭环：Ollama `/api/show` 确认 `gemma4:26b` 为 25.8B 且支持 vision / tools / thinking；六位 Seed 员工均已发布 26B 当前版本
 - 任意员工节点验收：画布中新建的普通 `agent_task` 已真实调用所绑定员工模型并产出 `agent_output`，不再落入固定交付物分支

@@ -1,6 +1,7 @@
 import "@fontsource-variable/manrope";
 import "@xyflow/react/dist/style.css";
 import "./globals.css";
+import "./workspace-command-room.css";
 import type { Metadata } from "next";
 import { QueryProvider } from "@/components/query-provider";
 
@@ -18,4 +19,3 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     </html>
   );
 }
-

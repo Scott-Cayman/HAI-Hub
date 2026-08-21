@@ -51,4 +51,35 @@ describe("workflow node insertion", () => {
     expect(state.definition?.edges).toEqual(baseDefinition.edges);
     expect(state.history).toHaveLength(0);
   });
+
+  it("preserves two-dimensional placement for a stage dropped on the canvas", () => {
+    const dropped = { ...baseNode("dropped", 410), position: { x: 410, y: 185 } };
+    useWorkflowStore.getState().insertNodeAt(dropped, 1, { preserveLayout: true });
+
+    const state = useWorkflowStore.getState();
+    expect(state.definition?.nodes.find((node) => node.id === "dropped")?.position).toEqual({ x: 410, y: 185 });
+    expect(state.definition?.nodes.find((node) => node.id === "after")?.position).toEqual({ x: 166, y: 46 });
+  });
+
+  it("reconnects an edge by replacing its old endpoint", () => {
+    const third = baseNode("third", 332);
+    useWorkflowStore.getState().addNode(third);
+    useWorkflowStore.getState().reconnectEdge("edge-original", { sourceNodeId: "before", targetNodeId: "third" });
+
+    const edges = useWorkflowStore.getState().definition?.edges ?? [];
+    expect(edges.some((edge) => edge.sourceNodeId === "before" && edge.targetNodeId === "after")).toBe(false);
+    expect(edges.some((edge) => edge.id === "edge-original" && edge.sourceNodeId === "before" && edge.targetNodeId === "third")).toBe(true);
+  });
+
+  it("creates one undo checkpoint for a node drag", () => {
+    const before = useWorkflowStore.getState().definition?.nodes[0];
+    expect(before).toBeDefined();
+
+    useWorkflowStore.getState().checkpoint();
+    useWorkflowStore.getState().updatePosition("before", { x: 520, y: 180 });
+
+    expect(useWorkflowStore.getState().definition?.nodes[0]?.position).toEqual({ x: 520, y: 180 });
+    useWorkflowStore.getState().undo();
+    expect(useWorkflowStore.getState().definition?.nodes[0]?.position).toEqual(before?.position);
+  });
 });

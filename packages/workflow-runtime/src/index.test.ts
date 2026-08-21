@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HumanDecision, WorkflowDefinition } from "@agenthub/agent-os";
-import { LangGraphRuntimeAdapter } from "./index";
+import { LangGraphRuntimeAdapter, RuntimePauseSignal } from "./index";
 
 const runId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const nodeRunId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -170,6 +170,28 @@ describe("LangGraphRuntimeAdapter", () => {
     const handle = await runtime.start({ runId, definition: workflow });
     expect(handle.status).toBe("waiting_human");
     expect(briefAttempts).toBe(2);
+    await runtime.close();
+  });
+
+  it("preserves the graph checkpoint and does not retry a cooperative pause", async () => {
+    const visits: string[] = [];
+    let shouldPause = true;
+    const runtime = new LangGraphRuntimeAdapter({
+      hooks: {
+        executeNode: async ({ runId: activeRunId, node }) => {
+          visits.push(node.id);
+          if (node.id === "review" && shouldPause) throw new RuntimePauseSignal(activeRunId);
+          return { output: { nodeId: node.id } };
+        }
+      }
+    });
+
+    await expect(runtime.start({ runId, definition: workflow })).rejects.toBeInstanceOf(RuntimePauseSignal);
+    expect(visits).toEqual(["brief", "review"]);
+    shouldPause = false;
+    const resumed = await runtime.start({ runId, definition: workflow });
+    expect(resumed.status).toBe("waiting_human");
+    expect(visits).toEqual(["brief", "review", "review"]);
     await runtime.close();
   });
 

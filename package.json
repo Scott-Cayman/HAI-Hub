@@ -11,17 +11,18 @@
     "lint": "pnpm -r --if-present lint",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "vitest run",
+    "test:gpt-smoke": "tsx scripts/smoke-gpt-capabilities.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "db:generate": "pnpm --filter @agenthub/db generate",
     "db:migrate": "pnpm --filter @agenthub/db migrate",
-    "db:seed": "pnpm --filter @agenthub/db seed"
+    "db:seed": "pnpm --filter @agenthub/db seed",
+    "db:upgrade-pm": "tsx scripts/upgrade-pm-workflows.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.58.2",
     "@types/node": "^24.10.0",
     "eslint": "^9.39.2",
-    "prettier": "^3.8.1",
     "tsx": "^4.21.0",
     "typescript": "6.0.3",
     "vitest": "^4.0.18"

@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Bell,
   Blocks,
   Bot,
   Boxes,
@@ -42,9 +41,8 @@ export function StudioRail({ active }: { active: StudioSection }) {
         })}
       </nav>
       <div className="studio-rail-bottom">
-        <button type="button" aria-label="通知"><Bell size={19} /></button>
         <span className="studio-user-avatar">你</span>
-        <Link href="/admin" className={active === "admin" ? "is-active" : ""} aria-label="设置"><Settings size={19} /></Link>
+        <Link href="/admin" className={active === "admin" ? "is-active system-settings-entry" : "system-settings-entry"} aria-label="系统设置与 API 控制台" title="系统设置与 API 控制台"><Settings size={19} /><span>系统设置</span></Link>
         <Link href="/projects" aria-label="项目"><FolderKanban size={18} /></Link>
       </div>
     </aside>

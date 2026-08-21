@@ -24,7 +24,7 @@ pnpm build
 pnpm --filter @agenthub/web start
 ```
 
-另开一个终端运行 `pnpm --filter @agenthub/worker start`。访问 `http://localhost:3010`。目标服务器由 `deploy/agenthub-web.service` 与 `deploy/agenthub-worker.service` 守护生产进程，使用独立 `agenthub` 系统用户并开机自启。生产默认 `AGENTHUB_RUNTIME_MODE=hybrid`：员工文本任务按员工版本选择 OpenAI 或 Ollama 渠道，当前 Ollama 地址为 `http://192.168.8.151:11434`，默认使用现有 `gemma4:e4b`。图片能力与员工文本模型解耦；未配置 `OPENAI_API_KEY` 时继续生成明确标记的 Mock 图片，配置后通过 Vercel AI SDK 调用 `OPENAI_IMAGE_MODEL`。
+另开一个终端运行 `pnpm --filter @agenthub/worker start`。访问 `http://localhost:3010`。目标服务器由 `deploy/agenthub-web.service` 与 `deploy/agenthub-worker.service` 守护生产进程，使用独立 `agenthub` 系统用户并开机自启。生产默认执行真实模型：员工文本任务按员工版本选择 OpenAI 或 Ollama 渠道；当指定文本渠道未配置时，明确记录回退原因并使用已验证的默认 Ollama 文本渠道。图片能力与员工文本模型解耦，必须在 API 控制台配置并验证支持图片生成的真实渠道；缺失或不可用时运行会失败并显示错误，不会生成 Mock 图片。
 
 员工模型页会实时读取 Ollama 模型列表，并保存 `provider + modelId` 到员工新版本。新项目自动引用员工当前版本，画布重新选择员工时也会同步其版本 ID。Ollama 结构化输出按“JSON Schema → 模型自修复 → 类型安全字段补齐”执行，补齐过的产物会记录 `structuredFallbackApplied`。
 

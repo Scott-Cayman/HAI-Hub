@@ -1,4 +1,4 @@
-export class ApiError extends Error {
+class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly details?: unknown) {
     super(message);
   }
@@ -18,4 +18,3 @@ export async function api<T>(input: string, init?: RequestInit): Promise<T> {
 export function formatDate(value: string | Date) {
   return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(value));
 }
-

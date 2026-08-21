@@ -2,17 +2,15 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Waypoints } from "lucide-react";
 import { StudioRail, type StudioSection } from "./studio-rail";
 
-export type ProductNavKey = "intro" | "employees" | "workflow" | "cases" | "console";
+export type ProductNavKey = "intro" | "employees" | "workflow" | "cases";
 
 const productNavigation: { href: string; label: string; key: ProductNavKey }[] = [
   { href: "/", label: "产品介绍", key: "intro" },
   { href: "/employees", label: "AI员工", key: "employees" },
   { href: "/projects", label: "工作流", key: "workflow" },
-  { href: "/projects", label: "案例", key: "cases" },
-  { href: "/admin", label: "控制台", key: "console" }
+  { href: "/projects", label: "案例", key: "cases" }
 ];
 
 function sectionForPath(path: string): StudioSection {
@@ -23,14 +21,14 @@ function sectionForPath(path: string): StudioSection {
   return "overview";
 }
 
-function productNavForPath(path: string): ProductNavKey {
+function productNavForPath(path: string): ProductNavKey | undefined {
   if (path.startsWith("/employees")) return "employees";
   if (path.startsWith("/projects")) return "workflow";
-  if (path.startsWith("/admin") || path.startsWith("/capabilities")) return "console";
+  if (path.startsWith("/admin") || path.startsWith("/capabilities")) return undefined;
   return "intro";
 }
 
-export function ProductHeader({ active }: { active: ProductNavKey }) {
+export function ProductHeader({ active }: { active: ProductNavKey | undefined }) {
   return (
     <header className="product-header">
       <Link href="/" className="product-brand" aria-label="AgentHub 首页">
@@ -47,7 +45,7 @@ export function ProductHeader({ active }: { active: ProductNavKey }) {
   );
 }
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
   return (
     <div className="studio-screen product-studio-screen">
@@ -62,8 +60,4 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
 export function ProductPage({ children }: { children: React.ReactNode }) {
   return <AppShell>{children}</AppShell>;
-}
-
-export function FlowIcon() {
-  return <Waypoints size={17} strokeWidth={1.8} />;
 }

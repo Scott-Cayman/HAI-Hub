@@ -43,6 +43,23 @@ export async function createProject(input: { ownerId: string; name: string; brie
   return rows[0]!;
 }
 
+export async function createDocumentParseJob(input: typeof schema.documentParseJobs.$inferInsert) {
+  const [job] = await getDb().insert(schema.documentParseJobs).values(input).returning();
+  if (!job) throw new Error("文档解析任务创建失败");
+  return job;
+}
+
+export async function getDocumentParseJob(id: string) {
+  const [job] = await getDb().select().from(schema.documentParseJobs).where(eq(schema.documentParseJobs.id, id)).limit(1);
+  return job;
+}
+
+export async function updateDocumentParseJob(id: string, input: Partial<typeof schema.documentParseJobs.$inferInsert>) {
+  const [job] = await getDb().update(schema.documentParseJobs).set({ ...input, updatedAt: new Date() }).where(eq(schema.documentParseJobs.id, id)).returning();
+  if (!job) throw new Error("文档解析任务不存在");
+  return job;
+}
+
 export async function createWorkflow(projectId: string, definition: WorkflowDefinition) {
   return getDb().transaction(async (tx) => {
     const [workflow] = await tx.insert(schema.workflowDefinitions).values({ projectId, name: definition.name }).returning();
@@ -236,13 +253,15 @@ export async function ensureEnvironmentApiChannels() {
   environmentChannelsEnsured = true;
   const candidates: Array<typeof schema.apiChannels.$inferInsert> = [];
   const ollamaBaseUrl = process.env.OLLAMA_BASE_URL?.trim().replace(/\/+$/, "");
-  if (ollamaBaseUrl) candidates.push({ key: "ollama-local", name: "Ollama 本地模型", platform: "ollama", capabilities: ["text", "vision", "embedding"], baseUrl: ollamaBaseUrl, authType: "none", defaultModel: process.env.OLLAMA_DEFAULT_MODEL ?? "gemma4:26b", isDefault: true, config: { source: "environment" } });
+  if (ollamaBaseUrl) candidates.push({ key: "ollama-local", name: "Ollama 本地模型", platform: "ollama", capabilities: ["text", "vision", "embedding"], baseUrl: ollamaBaseUrl, authType: "none", defaultModel: process.env.OLLAMA_DEFAULT_MODEL ?? "gemma4:26b", isDefault: true, config: { source: "environment", models: { text: process.env.OLLAMA_DEFAULT_MODEL ?? "gemma4:26b", vision: process.env.OLLAMA_VISION_MODEL ?? process.env.OLLAMA_DEFAULT_MODEL ?? "gemma4:26b", embedding: process.env.OLLAMA_EMBEDDING_MODEL ?? "" } } });
   const textKey = process.env.OPENAI_TEXT_API_KEY ?? process.env.OPENAI_API_KEY;
-  if (textKey) candidates.push({ key: "openai-compatible-text", name: "OpenAI 兼容 · 文本", platform: "openai", capabilities: ["text", "vision", "embedding"], baseUrl: String(process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").trim().replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, ""), authType: "bearer", defaultModel: process.env.OPENAI_MANAGER_MODEL ?? "gpt-5.6-sol", isDefault: true, config: { source: "environment" }, ...encryptedEnvironmentSecret(textKey) });
+  if (textKey) candidates.push({ key: "openai-compatible-text", name: "OpenAI 兼容 · 文本", platform: "openai", capabilities: ["text", "vision", "embedding"], baseUrl: String(process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").trim().replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, ""), authType: "bearer", defaultModel: process.env.OPENAI_MANAGER_MODEL ?? "gpt-5.6-sol", isDefault: true, config: { source: "environment", models: { text: process.env.OPENAI_MANAGER_MODEL ?? "gpt-5.6-sol", vision: process.env.OPENAI_VISION_MODEL ?? process.env.OPENAI_MANAGER_MODEL ?? "gpt-5.6-sol", embedding: process.env.OPENAI_EMBEDDING_MODEL ?? "" } }, ...encryptedEnvironmentSecret(textKey) });
   const imageKey = process.env.OPENAI_IMAGE_API_KEY ?? process.env.OPENAI_API_KEY;
-  if (imageKey) candidates.push({ key: "openai-compatible-image", name: "OpenAI 兼容 · 图片", platform: "openai", capabilities: ["image"], baseUrl: String(process.env.OPENAI_IMAGE_BASE_URL ?? process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").trim().replace(/\/+$/, ""), authType: "bearer", defaultModel: process.env.OPENAI_IMAGE_MODEL ?? "gpt-image-1-mini", isDefault: true, config: { source: "environment", quality: process.env.OPENAI_IMAGE_QUALITY ?? "low" }, ...encryptedEnvironmentSecret(imageKey) });
+  if (imageKey) candidates.push({ key: "openai-compatible-image", name: "OpenAI 兼容 · 图片", platform: "openai", capabilities: ["image"], baseUrl: String(process.env.OPENAI_IMAGE_BASE_URL ?? process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").trim().replace(/\/+$/, ""), authType: "bearer", defaultModel: process.env.OPENAI_IMAGE_MODEL ?? "gpt-image-1-mini", isDefault: true, config: { source: "environment", quality: process.env.OPENAI_IMAGE_QUALITY ?? "low", models: { image: process.env.OPENAI_IMAGE_MODEL ?? "gpt-image-1-mini" } }, ...encryptedEnvironmentSecret(imageKey) });
   const anthropicKey = process.env.ANTHROPIC_API_KEY;
   if (anthropicKey) candidates.push({ key: "anthropic-default", name: "Anthropic", platform: "anthropic", capabilities: ["text", "vision"], baseUrl: String(process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com/v1").trim().replace(/\/+$/, ""), authType: "x-api-key", defaultModel: process.env.ANTHROPIC_DEFAULT_MODEL ?? "claude-sonnet-4-5", isDefault: true, config: { source: "environment" }, ...encryptedEnvironmentSecret(anthropicKey) });
+  const metasoKey = process.env.METASO_API_KEY;
+  if (metasoKey) candidates.push({ key: "metaso-web-search", name: "秘塔 AI 搜索", platform: "metaso", capabilities: ["web_search"], baseUrl: String(process.env.METASO_BASE_URL ?? "https://metaso.cn").trim().replace(/\/+$/, ""), authType: "bearer", isDefault: true, config: { source: "environment", timeoutMs: Number(process.env.METASO_TIMEOUT_MS ?? 120_000) }, ...encryptedEnvironmentSecret(metasoKey) });
   for (const candidate of candidates) await getDb().insert(schema.apiChannels).values(candidate).onConflictDoNothing({ target: schema.apiChannels.key });
 }
 
@@ -250,6 +269,33 @@ export async function listApiChannels() {
   await ensureEnvironmentApiChannels();
   const rows = await getDb().select().from(schema.apiChannels).orderBy(desc(schema.apiChannels.isDefault), asc(schema.apiChannels.createdAt));
   return rows.map(publicApiChannel);
+}
+
+export async function heartbeatWorker(workerId: string, status = "online", metadata: Record<string, unknown> = {}) {
+  const now = new Date();
+  const [worker] = await getDb().insert(schema.runtimeWorkers).values({
+    workerId,
+    status,
+    metadata,
+    startedAt: now,
+    lastSeenAt: now
+  }).onConflictDoUpdate({
+    target: schema.runtimeWorkers.workerId,
+    set: { status, metadata, lastSeenAt: now }
+  }).returning();
+  return worker;
+}
+
+export async function getWorkerHealth(maxAgeMs = 45_000) {
+  const threshold = new Date(Date.now() - maxAgeMs);
+  const workers = await getDb().select().from(schema.runtimeWorkers)
+    .where(and(eq(schema.runtimeWorkers.status, "online"), gt(schema.runtimeWorkers.lastSeenAt, threshold)))
+    .orderBy(desc(schema.runtimeWorkers.lastSeenAt));
+  return {
+    ready: workers.length > 0,
+    activeCount: workers.length,
+    lastSeenAt: workers[0]?.lastSeenAt ?? null
+  };
 }
 
 export async function getApiChannel(id: string) {
@@ -277,7 +323,54 @@ function environmentApiKey(platform: string, capabilities: string[]) {
   if (platform === "openai" && capabilities.includes("image")) return process.env.OPENAI_IMAGE_API_KEY ?? process.env.OPENAI_API_KEY ?? null;
   if (platform === "openai") return process.env.OPENAI_TEXT_API_KEY ?? process.env.OPENAI_API_KEY ?? null;
   if (platform === "anthropic") return process.env.ANTHROPIC_API_KEY ?? null;
+  if (platform === "metaso") return process.env.METASO_API_KEY ?? null;
   return null;
+}
+
+export type GptCapabilitySessionScope = {
+  channelId: string;
+  projectId: string;
+  employeeVersionId?: string | null | undefined;
+  agentKey: string;
+  capabilityKey: string;
+};
+
+export async function getGptCapabilitySession(scope: GptCapabilitySessionScope) {
+  const [row] = await getDb().select().from(schema.gptCapabilitySessions).where(and(
+    eq(schema.gptCapabilitySessions.channelId, scope.channelId),
+    eq(schema.gptCapabilitySessions.projectId, scope.projectId),
+    eq(schema.gptCapabilitySessions.agentKey, scope.agentKey),
+    eq(schema.gptCapabilitySessions.capabilityKey, scope.capabilityKey),
+    eq(schema.gptCapabilitySessions.status, "active")
+  )).limit(1);
+  return row;
+}
+
+export async function saveGptCapabilitySession(scope: GptCapabilitySessionScope & { remoteSessionId: string; providerThreadId?: string | null | undefined }) {
+  const now = new Date();
+  const [row] = await getDb().insert(schema.gptCapabilitySessions).values({
+    channelId: scope.channelId,
+    projectId: scope.projectId,
+    employeeVersionId: scope.employeeVersionId ?? null,
+    agentKey: scope.agentKey,
+    capabilityKey: scope.capabilityKey,
+    remoteSessionId: scope.remoteSessionId,
+    providerThreadId: scope.providerThreadId ?? null,
+    lastUsedAt: now,
+    updatedAt: now
+  }).onConflictDoUpdate({
+    target: [schema.gptCapabilitySessions.channelId, schema.gptCapabilitySessions.projectId, schema.gptCapabilitySessions.agentKey, schema.gptCapabilitySessions.capabilityKey],
+    set: {
+      employeeVersionId: scope.employeeVersionId ?? null,
+      remoteSessionId: scope.remoteSessionId,
+      ...(scope.providerThreadId !== undefined ? { providerThreadId: scope.providerThreadId } : {}),
+      status: "active",
+      lastUsedAt: now,
+      updatedAt: now
+    }
+  }).returning();
+  if (!row) throw new Error("GPT 会话映射保存失败");
+  return row;
 }
 
 export async function createApiChannel(input: ApiChannelInput) {
@@ -327,10 +420,24 @@ export async function updateApiChannel(id: string, input: ApiChannelPatch) {
   return publicApiChannel(updated);
 }
 
-export async function recordApiChannelTest(id: string, result: { status: string; mode: string; latencyMs: number; message: string }) {
-  const [updated] = await getDb().update(schema.apiChannels).set({ lastTestStatus: result.status, lastTestMode: result.mode, lastTestLatencyMs: result.latencyMs, lastTestMessage: result.message.slice(0, 500), lastTestedAt: new Date(), updatedAt: new Date() }).where(eq(schema.apiChannels.id, id)).returning();
-  if (updated) await writeApiChannelAudit("api_channel.tested", id, { status: result.status, mode: result.mode, latencyMs: result.latencyMs });
+export async function recordApiChannelTest(id: string, result: { status: string; mode: string; capability?: string; latencyMs: number; message: string; models?: string[] }) {
+  const [current] = await getDb().select().from(schema.apiChannels).where(eq(schema.apiChannels.id, id)).limit(1);
+  if (!current) return undefined;
+  const priorValidation = isRecord(current.config.validation) ? current.config.validation : {};
+  const priorModels = Array.isArray(current.config.discoveredModels) ? current.config.discoveredModels.filter((model): model is string => typeof model === "string") : [];
+  const validationKey = result.mode === "connectivity" ? "connectivity" : result.capability ?? "communication";
+  const config = {
+    ...current.config,
+    ...(result.models?.length ? { discoveredModels: [...new Set([...priorModels, ...result.models])].slice(0, 200) } : {}),
+    validation: { ...priorValidation, [validationKey]: { status: result.status, mode: result.mode, capability: result.capability, latencyMs: result.latencyMs, message: result.message.slice(0, 500), testedAt: new Date().toISOString() } }
+  };
+  const [updated] = await getDb().update(schema.apiChannels).set({ config, lastTestStatus: result.status, lastTestMode: result.capability ? `${result.mode}:${result.capability}` : result.mode, lastTestLatencyMs: result.latencyMs, lastTestMessage: result.message.slice(0, 500), lastTestedAt: new Date(), updatedAt: new Date() }).where(eq(schema.apiChannels.id, id)).returning();
+  if (updated) await writeApiChannelAudit("api_channel.tested", id, { status: result.status, mode: result.mode, capability: result.capability, latencyMs: result.latencyMs });
   return updated ? publicApiChannel(updated) : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export async function removeApiChannel(id: string) {
@@ -344,10 +451,19 @@ async function writeApiChannelAudit(action: string, entityId: string, metadata: 
 }
 
 export async function ensureModelPolicy(input: { provider: string; modelId: string; name?: string; config?: Record<string, unknown> }) {
-  const [existing] = await getDb().select().from(schema.modelPolicies).where(and(eq(schema.modelPolicies.provider, input.provider), eq(schema.modelPolicies.modelId, input.modelId))).limit(1);
+  const requestedChannelId = typeof input.config?.channelId === "string" ? input.config.channelId : null;
+  const requestedImageChannelId = typeof input.config?.imageChannelId === "string" ? input.config.imageChannelId : null;
+  const requestedImageModelId = typeof input.config?.imageModelId === "string" ? input.config.imageModelId : null;
+  const candidates = await getDb().select().from(schema.modelPolicies).where(and(eq(schema.modelPolicies.provider, input.provider), eq(schema.modelPolicies.modelId, input.modelId)));
+  const existing = candidates.find((item) => {
+    const channelId = typeof item.config.channelId === "string" ? item.config.channelId : null;
+    const imageChannelId = typeof item.config.imageChannelId === "string" ? item.config.imageChannelId : null;
+    const imageModelId = typeof item.config.imageModelId === "string" ? item.config.imageModelId : null;
+    return channelId === requestedChannelId && imageChannelId === requestedImageChannelId && imageModelId === requestedImageModelId;
+  });
   if (existing) return existing;
   const slug = input.modelId.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48) || "model";
-  const digest = createHash("sha256").update(`${input.provider}:${input.modelId}`).digest("hex").slice(0, 8);
+  const digest = createHash("sha256").update(`${input.provider}:${input.modelId}:${requestedChannelId ?? "default"}:${requestedImageChannelId ?? "default-image"}:${requestedImageModelId ?? "default-image-model"}`).digest("hex").slice(0, 8);
   const key = `${input.provider}_${slug}_${digest}`;
   const [created] = await getDb().insert(schema.modelPolicies).values({ key, name: input.name ?? `${input.provider === "ollama" ? "Ollama 本地" : input.provider} · ${input.modelId}`, provider: input.provider, modelId: input.modelId, config: input.config ?? {}, enabled: true }).onConflictDoNothing({ target: schema.modelPolicies.key }).returning();
   return created ?? getModelPolicyByKey(key);
@@ -359,15 +475,40 @@ export async function getEmployeeVersionRuntimeConfig(versionId: string | null) 
     .innerJoin(schema.modelPolicies, eq(schema.modelPolicies.id, schema.aiEmployeeVersions.modelPolicyId))
     .where(eq(schema.aiEmployeeVersions.id, versionId)).limit(1);
   if (!row) return undefined;
-  const channel = await resolveApiChannel(row.policy.provider, "text");
-  return { ...row, channel };
+  const configuredChannelId = typeof row.policy.config.channelId === "string" ? row.policy.config.channelId : null;
+  const configuredChannel = configuredChannelId ? await getApiChannelRuntime(configuredChannelId) : undefined;
+  const channel = configuredChannel?.enabled && configuredChannel.capabilities.includes("text")
+    ? configuredChannel
+    : await resolveApiChannel(row.policy.provider, "text");
+  if (channelIsUsable(row.policy.provider, channel)) return { ...row, channel, requestedPolicy: row.policy, fallbackReason: null };
+
+  const fallbackChannel = await resolveApiChannel("ollama", "text");
+  if (!fallbackChannel) return { ...row, channel, requestedPolicy: row.policy, fallbackReason: null };
+  const fallbackModelId = fallbackChannel.defaultModel ?? process.env.OLLAMA_DEFAULT_MODEL ?? "gemma4:26b";
+  const [fallbackPolicy] = await getDb().select().from(schema.modelPolicies)
+    .where(and(eq(schema.modelPolicies.provider, "ollama"), eq(schema.modelPolicies.modelId, fallbackModelId), eq(schema.modelPolicies.enabled, true))).limit(1);
+  if (!fallbackPolicy) return { ...row, channel, requestedPolicy: row.policy, fallbackReason: null };
+  return {
+    version: row.version,
+    policy: fallbackPolicy,
+    channel: fallbackChannel,
+    requestedPolicy: row.policy,
+    fallbackReason: `${row.policy.provider}/${row.policy.modelId} 没有可用文本渠道，已使用项目默认本地模型 ${fallbackPolicy.modelId}`
+  };
 }
 
-export async function createEmployee(input: { name: string; role: string; bio: string; avatar?: string; rolePrompt: string; modelPolicyId: string; capabilityIds: string[] }) {
+function channelIsUsable(provider: string, channel: Awaited<ReturnType<typeof resolveApiChannel>>) {
+  if (!channel) return false;
+  if (provider !== channel.platform) return false;
+  if (provider === "ollama" || channel.authType === "none") return true;
+  return Boolean(channel.apiKey);
+}
+
+export async function createEmployee(input: { name: string; role: string; bio: string; avatar?: string; rolePrompt: string; modelPolicyId: string; capabilityIds: string[]; defaultTask?: string; outputRequirements?: string }) {
   return getDb().transaction(async (tx) => {
     const [employee] = await tx.insert(schema.aiEmployees).values({ name: input.name, role: input.role, bio: input.bio, status: "active", avatarSeed: input.avatar ?? "" }).returning();
     if (!employee) throw new Error("员工创建失败");
-    const [version] = await tx.insert(schema.aiEmployeeVersions).values({ employeeId: employee.id, version: 1, rolePrompt: input.rolePrompt, modelPolicyId: input.modelPolicyId, defaultTask: input.role, outputRequirements: "结构化、可追溯、可直接流转" }).returning();
+    const [version] = await tx.insert(schema.aiEmployeeVersions).values({ employeeId: employee.id, version: 1, rolePrompt: input.rolePrompt, modelPolicyId: input.modelPolicyId, defaultTask: input.defaultTask?.trim() || input.role, outputRequirements: input.outputRequirements?.trim() || "结构化、可追溯、可直接流转" }).returning();
     if (!version) throw new Error("员工版本创建失败");
     await tx.update(schema.aiEmployees).set({ currentVersionId: version.id }).where(eq(schema.aiEmployees.id, employee.id));
     if (input.capabilityIds.length) await tx.insert(schema.employeeCapabilities).values(input.capabilityIds.map((capabilityId) => ({ employeeVersionId: version.id, capabilityId })));
@@ -383,7 +524,7 @@ export async function duplicateEmployee(id: string) {
   const employee = await getEmployee(id);
   if (!employee?.version) throw new Error("员工不存在");
   const caps = await getDb().select({ id: schema.capabilities.id }).from(schema.employeeCapabilities).innerJoin(schema.capabilities, eq(schema.capabilities.id, schema.employeeCapabilities.capabilityId)).where(eq(schema.employeeCapabilities.employeeVersionId, employee.version.id));
-  return createEmployee({ name: `${employee.name} 副本`, role: employee.role, bio: employee.bio, avatar: employee.avatarSeed, rolePrompt: employee.version.rolePrompt, modelPolicyId: employee.version.modelPolicyId, capabilityIds: caps.map((capability) => capability.id) });
+  return createEmployee({ name: `${employee.name} 副本`, role: employee.role, bio: employee.bio, avatar: employee.avatarSeed, rolePrompt: employee.version.rolePrompt, modelPolicyId: employee.version.modelPolicyId, capabilityIds: caps.map((capability) => capability.id), defaultTask: employee.version.defaultTask, outputRequirements: employee.version.outputRequirements });
 }
 
 export async function iterateEmployee(id: string, input: { name: string; role: string; bio: string; avatar?: string; rolePrompt: string; modelPolicyId: string; capabilityIds: string[]; defaultTask: string; outputRequirements: string }) {
@@ -526,6 +667,128 @@ export async function getRun(id: string) {
   return { ...run, nodeRuns: nodes };
 }
 
+export type ProjectTaskDraft = {
+  taskKey: string;
+  nodeKey?: string | null;
+  sequence: number;
+  title: string;
+  objective: string;
+  assigneeEmployeeId?: string | null;
+  assigneeEmployeeVersionId?: string | null;
+  assigneeNameSnapshot?: string | null;
+  acceptanceCriteria: string[];
+};
+
+export async function ensureProjectTaskLedger(input: {
+  runId: string;
+  projectId: string;
+  projectTitle: string;
+  projectObjective: string;
+  projectAcceptanceCriteria: string[];
+  tasks: ProjectTaskDraft[];
+}) {
+  return getDb().transaction(async (tx) => {
+    const existing = await tx.select().from(schema.projectTasks).where(eq(schema.projectTasks.runId, input.runId)).orderBy(asc(schema.projectTasks.sequence));
+    if (existing.length) return existing;
+    const [root] = await tx.insert(schema.projectTasks).values({
+      runId: input.runId,
+      projectId: input.projectId,
+      taskKey: "workflow",
+      sequence: 0,
+      title: input.projectTitle,
+      objective: input.projectObjective,
+      status: "in_progress",
+      acceptanceCriteria: input.projectAcceptanceCriteria
+    }).returning();
+    if (!root) throw new Error("项目 Task 创建失败");
+    if (input.tasks.length) await tx.insert(schema.projectTasks).values(input.tasks.map((task) => ({
+      runId: input.runId,
+      projectId: input.projectId,
+      parentTaskId: root.id,
+      taskKey: task.taskKey,
+      nodeKey: task.nodeKey ?? null,
+      sequence: task.sequence,
+      title: task.title,
+      objective: task.objective,
+      assigneeEmployeeId: task.assigneeEmployeeId ?? null,
+      assigneeEmployeeVersionId: task.assigneeEmployeeVersionId ?? null,
+      assigneeNameSnapshot: task.assigneeNameSnapshot ?? null,
+      acceptanceCriteria: task.acceptanceCriteria
+    })));
+    await tx.insert(schema.runEvents).values({ runId: input.runId, type: "TASK_PLAN_CREATED", payload: { taskCount: input.tasks.length, rootTaskId: root.id } });
+    return tx.select().from(schema.projectTasks).where(eq(schema.projectTasks.runId, input.runId)).orderBy(asc(schema.projectTasks.sequence));
+  });
+}
+
+export async function listProjectTasks(runId: string) {
+  return getDb().select().from(schema.projectTasks).where(eq(schema.projectTasks.runId, runId)).orderBy(asc(schema.projectTasks.sequence));
+}
+
+export async function applyPmTaskPlan(runId: string, input: {
+  projectTask: { title: string; objective: string; acceptanceCriteria: string[] };
+  tasks: Array<{ nodeId: string; title: string; objective: string; assignee: string; acceptanceCriteria: string[] }>;
+}) {
+  return getDb().transaction(async (tx) => {
+    await tx.update(schema.projectTasks).set({
+      title: input.projectTask.title,
+      objective: input.projectTask.objective,
+      acceptanceCriteria: input.projectTask.acceptanceCriteria,
+      updatedAt: new Date()
+    }).where(and(eq(schema.projectTasks.runId, runId), eq(schema.projectTasks.taskKey, "workflow")));
+    for (const task of input.tasks) await tx.update(schema.projectTasks).set({
+      title: task.title,
+      objective: task.objective,
+      assigneeNameSnapshot: task.assignee,
+      acceptanceCriteria: task.acceptanceCriteria,
+      updatedAt: new Date()
+    }).where(and(eq(schema.projectTasks.runId, runId), eq(schema.projectTasks.nodeKey, task.nodeId)));
+    return tx.select().from(schema.projectTasks).where(eq(schema.projectTasks.runId, runId)).orderBy(asc(schema.projectTasks.sequence));
+  });
+}
+
+export async function dispatchProjectTask(runId: string, nodeKey: string) {
+  return getDb().transaction(async (tx) => {
+    const [task] = await tx.select().from(schema.projectTasks).where(and(eq(schema.projectTasks.runId, runId), eq(schema.projectTasks.nodeKey, nodeKey))).limit(1);
+    if (!task) return undefined;
+    const earlier = await tx.select().from(schema.projectTasks).where(and(eq(schema.projectTasks.runId, runId), sql`${schema.projectTasks.sequence} > 0`, sql`${schema.projectTasks.sequence} < ${task.sequence}`));
+    const blocked = earlier.find((item) => item.acceptanceStatus !== "accepted");
+    if (blocked) throw new Error(`PM 尚未验收前置任务“${blocked.title}”，不能下放“${task.title}”`);
+    if (task.status === "in_progress" && task.acceptanceStatus === "pending") return task;
+    const [updated] = await tx.update(schema.projectTasks).set({ status: "in_progress", acceptanceStatus: "pending", dispatchedAt: new Date(), updatedAt: new Date() }).where(eq(schema.projectTasks.id, task.id)).returning();
+    await tx.insert(schema.runEvents).values({ runId, type: "TASK_DISPATCHED", nodeKey, payload: { taskId: task.id, title: task.title, assignee: task.assigneeNameSnapshot } });
+    return updated;
+  });
+}
+
+export async function submitProjectTask(runId: string, nodeKey: string, evidence: Record<string, unknown>) {
+  const [updated] = await getDb().update(schema.projectTasks).set({ status: "submitted", acceptanceEvidence: evidence, submittedAt: new Date(), updatedAt: new Date() }).where(and(eq(schema.projectTasks.runId, runId), eq(schema.projectTasks.nodeKey, nodeKey))).returning();
+  if (updated) await appendRunEvent({ runId, type: "TASK_SUBMITTED", nodeKey, payload: { taskId: updated.id, title: updated.title, ...evidence } });
+  return updated;
+}
+
+export async function acceptProjectTask(runId: string, nodeKey: string, note: string, evidence: Record<string, unknown> = {}) {
+  const [updated] = await getDb().update(schema.projectTasks).set({ status: "accepted", acceptanceStatus: "accepted", acceptanceNote: note, acceptanceEvidence: evidence, acceptedAt: new Date(), updatedAt: new Date() }).where(and(eq(schema.projectTasks.runId, runId), eq(schema.projectTasks.nodeKey, nodeKey))).returning();
+  if (updated) await appendRunEvent({ runId, type: "TASK_ACCEPTED", nodeKey, payload: { taskId: updated.id, title: updated.title, note } });
+  return updated;
+}
+
+export async function rejectProjectTask(runId: string, nodeKey: string, note: string, evidence: Record<string, unknown> = {}) {
+  const [updated] = await getDb().update(schema.projectTasks).set({ status: "rejected", acceptanceStatus: "rejected", acceptanceNote: note, acceptanceEvidence: evidence, updatedAt: new Date() }).where(and(eq(schema.projectTasks.runId, runId), eq(schema.projectTasks.nodeKey, nodeKey))).returning();
+  if (updated) await appendRunEvent({ runId, type: "TASK_REJECTED", nodeKey, payload: { taskId: updated.id, title: updated.title, note } });
+  return updated;
+}
+
+export async function setProjectTaskWaitingHuman(runId: string, nodeKey: string) {
+  return (await getDb().update(schema.projectTasks).set({ status: "waiting_human", acceptanceStatus: "human_required", dispatchedAt: new Date(), updatedAt: new Date() }).where(and(eq(schema.projectTasks.runId, runId), eq(schema.projectTasks.nodeKey, nodeKey))).returning())[0];
+}
+
+export async function completeProjectTaskLedger(runId: string, note: string) {
+  const tasks = await listProjectTasks(runId);
+  const incomplete = tasks.filter((task) => task.taskKey !== "workflow" && task.acceptanceStatus !== "accepted");
+  if (incomplete.length) throw new Error(`项目仍有 ${incomplete.length} 项 Task 未通过 PM 验收`);
+  return (await getDb().update(schema.projectTasks).set({ status: "accepted", acceptanceStatus: "accepted", acceptanceNote: note, acceptedAt: new Date(), updatedAt: new Date() }).where(and(eq(schema.projectTasks.runId, runId), eq(schema.projectTasks.taskKey, "workflow"))).returning())[0];
+}
+
 export async function getLatestRunForProject(projectId: string) {
   return (await getDb().select().from(schema.projectRuns).where(eq(schema.projectRuns.projectId, projectId)).orderBy(desc(schema.projectRuns.createdAt)).limit(1))[0];
 }
@@ -537,7 +800,7 @@ export async function getWaitingNodeRun(runId: string) {
 export async function claimQueuedRun(workerId: string) {
   return getDb().transaction(async (tx) => {
     const result = await tx.execute(sql`
-      select id, status, cursor
+      select id, status, cursor, resumed_at
       from project_runs
       where status = 'queued'
          or (status = 'running' and locked_at < now() - interval '2 minutes')
@@ -545,7 +808,7 @@ export async function claimQueuedRun(workerId: string) {
       for update skip locked
       limit 1
     `);
-    const claimed = result[0] as { id?: string; status?: string; cursor?: number } | undefined;
+    const claimed = result[0] as { id?: string; status?: string; cursor?: number; resumed_at?: Date | null } | undefined;
     const id = claimed?.id;
     if (!id) return undefined;
     const [run] = await tx.update(schema.projectRuns).set({
@@ -557,7 +820,7 @@ export async function claimQueuedRun(workerId: string) {
     }).where(eq(schema.projectRuns.id, id)).returning();
     if (run) await tx.insert(schema.runEvents).values({
       runId: id,
-      type: claimed?.status === "queued" && claimed.cursor === 0 ? "RUN_STARTED" : "RUN_RESUMED",
+      type: claimed?.status === "queued" && claimed.cursor === 0 && !claimed.resumed_at ? "RUN_STARTED" : "RUN_RESUMED",
       payload: { workerId, recovered: claimed?.status === "running" }
     });
     return run;
@@ -584,6 +847,89 @@ export async function createNodeRun(input: typeof schema.nodeRuns.$inferInsert) 
 export async function updateNodeRun(id: string, values: Partial<typeof schema.nodeRuns.$inferInsert>) { return (await getDb().update(schema.nodeRuns).set(values).where(eq(schema.nodeRuns.id, id)).returning())[0]; }
 export async function updateRun(id: string, values: Partial<typeof schema.projectRuns.$inferInsert>) { return (await getDb().update(schema.projectRuns).set({ ...values, updatedAt: new Date() }).where(eq(schema.projectRuns.id, id)).returning())[0]; }
 
+export async function requestRunPause(id: string) {
+  return getDb().transaction(async (tx) => {
+    const rows = await tx.execute(sql`select * from project_runs where id = ${id} for update`);
+    const current = rows[0] as { status?: string } | undefined;
+    if (!current?.status) throw new Error("运行不存在");
+    if (current.status === "paused" || current.status === "pausing") {
+      return (await tx.select().from(schema.projectRuns).where(eq(schema.projectRuns.id, id)).limit(1))[0]!;
+    }
+    if (current.status !== "queued" && current.status !== "running") {
+      if (current.status === "waiting_human") throw new Error("运行已停在人工确认点，请先完成确认，无需重复暂停");
+      throw new Error("只有排队中或执行中的运行可以暂停");
+    }
+    const now = new Date();
+    const pauseImmediately = current.status === "queued";
+    const [updated] = await tx.update(schema.projectRuns).set({
+      status: pauseImmediately ? "paused" : "pausing",
+      pauseRequestedAt: now,
+      pausedAt: pauseImmediately ? now : null,
+      ...(pauseImmediately ? { lockedAt: null, lockedBy: null } : {}),
+      updatedAt: now
+    }).where(and(eq(schema.projectRuns.id, id), inArray(schema.projectRuns.status, ["queued", "running"]))).returning();
+    if (!updated) throw new Error("运行状态已变化，请刷新后重试");
+    await tx.insert(schema.runEvents).values({
+      runId: id,
+      type: pauseImmediately ? "RUN_PAUSED" : "RUN_PAUSE_REQUESTED",
+      nodeKey: updated.currentNodeKey,
+      payload: { cursor: updated.cursor, currentNodeId: updated.currentNodeKey, checkpoint: "postgres", mode: pauseImmediately ? "immediate" : "after_current_node" }
+    });
+    return updated;
+  });
+}
+
+export async function pauseRunAtCheckpoint(id: string) {
+  return getDb().transaction(async (tx) => {
+    const [current] = await tx.select().from(schema.projectRuns).where(eq(schema.projectRuns.id, id)).limit(1);
+    if (!current) throw new Error("运行不存在");
+    if (current.status === "paused") return { run: current, changed: false };
+    if (current.status !== "pausing") return { run: current, changed: false };
+    const now = new Date();
+    const [updated] = await tx.update(schema.projectRuns).set({
+      status: "paused",
+      pausedAt: now,
+      lockedAt: null,
+      lockedBy: null,
+      updatedAt: now
+    }).where(and(eq(schema.projectRuns.id, id), eq(schema.projectRuns.status, "pausing"))).returning();
+    if (!updated) return { run: current, changed: false };
+    await tx.insert(schema.runEvents).values({
+      runId: id,
+      type: "RUN_PAUSED",
+      nodeKey: updated.currentNodeKey,
+      payload: { cursor: updated.cursor, currentNodeId: updated.currentNodeKey, checkpoint: "postgres", mode: "safe_checkpoint" }
+    });
+    return { run: updated, changed: true };
+  });
+}
+
+export async function resumePausedRun(id: string) {
+  return getDb().transaction(async (tx) => {
+    const [run] = await tx.select().from(schema.projectRuns).where(eq(schema.projectRuns.id, id)).limit(1);
+    if (!run) throw new Error("运行不存在");
+    if (run.status !== "paused") throw new Error("只有已暂停的运行可以继续执行");
+    const now = new Date();
+    const [updated] = await tx.update(schema.projectRuns).set({
+      status: "queued",
+      error: null,
+      lockedAt: null,
+      lockedBy: null,
+      resumedAt: now,
+      completedAt: null,
+      updatedAt: now
+    }).where(and(eq(schema.projectRuns.id, id), eq(schema.projectRuns.status, "paused"))).returning();
+    if (!updated) throw new Error("运行状态已变化，请刷新后重试");
+    await tx.insert(schema.runEvents).values({
+      runId: id,
+      type: "RUN_RESUME_REQUESTED",
+      nodeKey: updated.currentNodeKey,
+      payload: { cursor: updated.cursor, currentNodeId: updated.currentNodeKey, checkpoint: "postgres" }
+    });
+    return updated;
+  });
+}
+
 export async function retryRun(id: string) {
   return getDb().transaction(async (tx) => {
     const [run] = await tx.select().from(schema.projectRuns).where(eq(schema.projectRuns.id, id)).limit(1);
@@ -594,6 +940,8 @@ export async function retryRun(id: string) {
       error: null,
       lockedAt: null,
       lockedBy: null,
+      pauseRequestedAt: null,
+      pausedAt: null,
       updatedAt: new Date()
     }).where(and(eq(schema.projectRuns.id, id), eq(schema.projectRuns.status, "failed"))).returning();
     if (!updated) throw new Error("运行状态已变化，请刷新后重试");

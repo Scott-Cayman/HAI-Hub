@@ -12,6 +12,8 @@ import {
   Cpu,
   Database,
   Eye,
+  FileSearch,
+  FileText,
   Image as ImageIcon,
   KeyRound,
   LoaderCircle,
@@ -19,6 +21,7 @@ import {
   Plus,
   RadioTower,
   Save,
+  Search,
   Server,
   ShieldCheck,
   Sparkles,
@@ -28,15 +31,16 @@ import {
 import { ProductPage } from "@/components/app-shell";
 import { api } from "@/lib/api";
 
-type Health = { status: string; database: boolean; storage: boolean; runtimeMode: "mock" | "real" | "hybrid"; imageGenerationConfigured: boolean; version: string };
+type Health = { status: string; database: boolean; storage: boolean; worker: boolean; activeWorkerCount: number; runtimeMode: "real"; imageGenerationConfigured: boolean; imageGenerationVerified: boolean; version: string };
 type ApiChannel = {
-  id: string; key: string; name: string; platform: "openai" | "ollama" | "anthropic" | "custom"; capabilities: string[]; baseUrl: string;
+  id: string; key: string; name: string; platform: "openai" | "ollama" | "anthropic" | "gpt_fastapi" | "metaso" | "custom"; capabilities: string[]; baseUrl: string;
   authType: "none" | "bearer" | "x-api-key" | "api-key-header"; authHeaderName?: string | null; secretConfigured: boolean; secretHint?: string | null;
   defaultModel?: string | null; config: Record<string, unknown>; enabled: boolean; isDefault: boolean; lastTestStatus: string; lastTestMode?: string | null;
   lastTestLatencyMs?: number | null; lastTestMessage?: string | null; lastTestedAt?: string | null; updatedAt: string;
 };
-type ChannelForm = { key: string; name: string; platform: ApiChannel["platform"]; capabilities: string[]; baseUrl: string; authType: ApiChannel["authType"]; authHeaderName: string; apiKey: string; defaultModel: string; enabled: boolean; isDefault: boolean; healthPath: string; testPath: string };
-type TestResult = { status: "success" | "failed"; mode: "connectivity" | "communication"; latencyMs: number; message: string; detail?: { models?: string[]; statusCode?: number } };
+type ChannelForm = { key: string; name: string; platform: ApiChannel["platform"]; capabilities: string[]; baseUrl: string; authType: ApiChannel["authType"]; authHeaderName: string; apiKey: string; defaultModel: string; textModel: string; visionModel: string; imageModel: string; embeddingModel: string; contextWindow: string; maxOutputTokens: string; temperature: string; timeoutMs: string; structuredAttempts: string; structuredMode: "auto" | "json_schema" | "json_object"; streamStructured: boolean; thinkingType: "default" | "auto" | "enabled" | "disabled"; enabled: boolean; isDefault: boolean; healthPath: string; testPath: string };
+type TestCapability = "text" | "vision" | "image" | "embedding" | "rerank" | "audio" | "tools" | "other" | "web_search" | "gpt_web_search" | "gpt_image_generation" | "gpt_file_read" | "gpt_knowledge_retrieval" | "gpt_structured_output";
+type TestResult = { status: "success" | "failed"; mode: "connectivity" | "communication"; capability?: TestCapability; latencyMs: number; message: string; detail?: { models?: string[]; statusCode?: number } };
 
 const capabilityOptions = [
   { key: "text", label: "文本", icon: MessageSquareText },
@@ -46,10 +50,16 @@ const capabilityOptions = [
   { key: "rerank", label: "重排序", icon: Activity },
   { key: "audio", label: "音频", icon: RadioTower },
   { key: "tools", label: "工具调用", icon: Bot },
-  { key: "other", label: "其他 API", icon: Cable }
+  { key: "other", label: "其他 API", icon: Cable },
+  { key: "web_search", label: "联网搜索", icon: Search },
+  { key: "gpt_web_search", label: "GPT 联网搜索", icon: Search },
+  { key: "gpt_image_generation", label: "GPT 图像生成", icon: ImageIcon },
+  { key: "gpt_file_read", label: "GPT 文件读取", icon: FileText },
+  { key: "gpt_knowledge_retrieval", label: "GPT 知识检索", icon: FileSearch },
+  { key: "gpt_structured_output", label: "GPT 结构化输出", icon: Sparkles }
 ] as const;
 
-const emptyForm: ChannelForm = { key: "", name: "", platform: "openai", capabilities: ["text"], baseUrl: "https://api.openai.com/v1", authType: "bearer", authHeaderName: "", apiKey: "", defaultModel: "", enabled: true, isDefault: false, healthPath: "", testPath: "" };
+const emptyForm: ChannelForm = { key: "", name: "", platform: "openai", capabilities: ["text", "vision", "image"], baseUrl: "https://api.openai.com/v1", authType: "bearer", authHeaderName: "", apiKey: "", defaultModel: "", textModel: "", visionModel: "", imageModel: "", embeddingModel: "", contextWindow: "", maxOutputTokens: "", temperature: "0", timeoutMs: "300000", structuredAttempts: "3", structuredMode: "auto", streamStructured: true, thinkingType: "default", enabled: true, isDefault: false, healthPath: "", testPath: "" };
 
 export default function AdminPage() {
   const queryClient = useQueryClient();
@@ -67,13 +77,14 @@ export default function AdminPage() {
 
   const save = useMutation({
     mutationFn: () => {
-      const payload = { ...form, apiKey: form.apiKey || undefined, config: { healthPath: form.healthPath || undefined, testPath: form.testPath || undefined } };
+      const metadata = form.textModel ? { [form.textModel]: { contextWindow: positiveNumber(form.contextWindow), maxOutputTokens: positiveNumber(form.maxOutputTokens) } } : {};
+      const payload = { ...form, defaultModel: form.textModel || form.imageModel || form.visionModel || form.defaultModel || undefined, apiKey: form.apiKey || undefined, config: { ...(selected?.config ?? {}), healthPath: form.healthPath || undefined, testPath: form.testPath || undefined, contextWindow: positiveNumber(form.contextWindow), maxOutputTokens: positiveNumber(form.maxOutputTokens), temperature: finiteNumber(form.temperature, 0), timeoutMs: positiveNumber(form.timeoutMs), structuredAttempts: positiveNumber(form.structuredAttempts), structuredMode: form.structuredMode, streamStructured: form.streamStructured, thinkingType: form.thinkingType === "default" ? undefined : form.thinkingType, modelMetadata: { ...(isRecord(selected?.config.modelMetadata) ? selected.config.modelMetadata : {}), ...metadata }, models: { text: form.textModel || undefined, vision: form.visionModel || form.textModel || undefined, image: form.imageModel || undefined, embedding: form.embeddingModel || undefined } } };
       return activeId === "new" ? api<ApiChannel>("/api/api-channels", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) }) : api<ApiChannel>(`/api/api-channels/${activeId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
     },
     onSuccess: (item) => { setSelectedId(item.id); setDraft({ id: item.id, value: channelToForm(item) }); queryClient.invalidateQueries({ queryKey: ["api-channels"] }); queryClient.invalidateQueries({ queryKey: ["model-catalog"] }); }
   });
   const test = useMutation({
-    mutationFn: (mode: TestResult["mode"]) => api<TestResult>(`/api/api-channels/${activeId}/test`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }) }),
+    mutationFn: ({ mode, capability }: { mode: TestResult["mode"]; capability?: TestCapability }) => api<TestResult>(`/api/api-channels/${activeId}/test`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode, capability }) }),
     onSuccess: (result) => { setTestResult(result); queryClient.invalidateQueries({ queryKey: ["api-channels"] }); }
   });
   const remove = useMutation({
@@ -127,8 +138,8 @@ export default function AdminPage() {
                 <div className="api-form-grid">
                   <label>显示名称<input value={form.name} onChange={(event) => updateForm({ ...form, name: event.target.value })} placeholder="例如：公司 OpenAI 中转" /></label>
                   <label>渠道标识<input value={form.key} onChange={(event) => updateForm({ ...form, key: slug(event.target.value) })} placeholder="company-openai" /><small>小写字母、数字和连字符，保存后用于系统引用</small></label>
-                  <label>平台<select value={form.platform} onChange={(event) => changePlatform(event.target.value as ChannelForm["platform"], form, updateForm)}><option value="openai">OpenAI 兼容</option><option value="ollama">Ollama</option><option value="anthropic">Anthropic</option><option value="custom">自定义 REST API</option></select></label>
-                  <label>默认测试模型<input value={form.defaultModel} onChange={(event) => updateForm({ ...form, defaultModel: event.target.value })} placeholder={form.platform === "ollama" ? "gemma4:26b" : "模型 ID"} /></label>
+                  <label>平台<select value={form.platform} onChange={(event) => changePlatform(event.target.value as ChannelForm["platform"], form, updateForm)}><option value="openai">OpenAI 兼容</option><option value="ollama">Ollama</option><option value="anthropic">Anthropic</option><option value="gpt_fastapi">GPT-FastAPI</option><option value="metaso">秘塔 AI 搜索</option><option value="custom">自定义 REST API</option></select></label>
+                  <label>默认回退模型<input value={form.defaultModel} onChange={(event) => updateForm({ ...form, defaultModel: event.target.value })} placeholder={form.platform === "ollama" ? "gemma4:26b" : "未单独配置能力时使用"} /></label>
                 </div>
               </section>
 
@@ -145,6 +156,14 @@ export default function AdminPage() {
               <section className="api-form-section">
                 <div className="api-section-title"><span>03</span><div><h3>能力声明</h3><p>员工和工作流只能把任务路由到声明了对应能力的渠道。</p></div></div>
                 <div className="api-capability-picker">{capabilityOptions.map(({ key, label, icon: Icon }) => <button type="button" className={form.capabilities.includes(key) ? "is-selected" : ""} onClick={() => updateForm({ ...form, capabilities: toggleValue(form.capabilities, key) })} key={key}><Icon size={17} /><span>{label}</span><i>{form.capabilities.includes(key) && <Check size={12} />}</i></button>)}</div>
+                <div className="api-form-grid api-model-map">
+                  {form.capabilities.includes("text") && <label>文本模型<input value={form.textModel} onChange={(event) => updateForm({ ...form, textModel: event.target.value })} placeholder={form.platform === "ollama" ? "gemma4:26b" : "gpt-4.1 / 兼容模型 ID"} /><small>用于 PM、员工任务和结构化输出</small></label>}
+                  {form.capabilities.includes("vision") && <label>视觉理解模型<input value={form.visionModel} onChange={(event) => updateForm({ ...form, visionModel: event.target.value })} placeholder="留空则复用文本模型" /><small>用于图片理解与多模态输入</small></label>}
+                  {form.capabilities.includes("image") && <label>图片生成模型<input value={form.imageModel} onChange={(event) => updateForm({ ...form, imageModel: event.target.value })} placeholder="gpt-image-1-mini" /><small>用于 /images/generations 真实出图</small></label>}
+                  {form.capabilities.includes("embedding") && <label>向量嵌入模型<input value={form.embeddingModel} onChange={(event) => updateForm({ ...form, embeddingModel: event.target.value })} placeholder="text-embedding-3-small" /><small>用于知识库与语义检索</small></label>}
+                </div>
+                {form.capabilities.includes("text") && <div className="api-form-grid api-advanced-grid"><label>上下文窗口（Token）<input type="number" min="1" value={form.contextWindow} onChange={(event) => updateForm({ ...form, contextWindow: event.target.value })} placeholder="例如 1048576" /><small>仅用于展示与运行时预算判断</small></label><label>最大输出（Token）<input type="number" min="1" value={form.maxOutputTokens} onChange={(event) => updateForm({ ...form, maxOutputTokens: event.target.value })} placeholder="例如 393216" /><small>节点仍可按任务设置更小上限</small></label><label>结构化输出模式<select value={form.structuredMode} onChange={(event) => updateForm({ ...form, structuredMode: event.target.value as ChannelForm["structuredMode"] })}><option value="auto">自动适配</option><option value="json_schema">原生 JSON Schema</option><option value="json_object">JSON Object</option></select><small>火山方舟等兼容渠道可显式启用原生约束</small></label><label>结构化返回<select value={form.streamStructured ? "stream" : "batch"} onChange={(event) => updateForm({ ...form, streamStructured: event.target.value === "stream" })}><option value="stream">实时流式（推荐）</option><option value="batch">完成后整包返回</option></select><small>流式模式可显示首字节、思考与生成进度</small></label><label>思考模式<select value={form.thinkingType} onChange={(event) => updateForm({ ...form, thinkingType: event.target.value as ChannelForm["thinkingType"] })}><option value="default">模型默认</option><option value="auto">自动判断</option><option value="enabled">开启深度思考</option><option value="disabled">关闭深度思考</option></select><small>长篇结构化生产可关闭思考以缩短首字节时间</small></label><label>温度<input type="number" min="0" max="2" step="0.1" value={form.temperature} onChange={(event) => updateForm({ ...form, temperature: event.target.value })} /><small>结构化任务建议 0–0.2</small></label><label>请求超时（毫秒）<input type="number" min="1000" value={form.timeoutMs} onChange={(event) => updateForm({ ...form, timeoutMs: event.target.value })} /><small>长方案生成建议 600000–900000</small></label><label>结构校验尝试次数<input type="number" min="2" max="4" value={form.structuredAttempts} onChange={(event) => updateForm({ ...form, structuredAttempts: event.target.value })} /><small>首次生成加自动定向修复，总计 2–4 次</small></label></div>}
+                {selected && Array.isArray(selected.config.discoveredModels) && selected.config.discoveredModels.length > 0 && <div className="api-discovered-models"><header><div><strong>已同步模型目录</strong><small>连接验证后从平台返回，员工模型选择器与此目录保持同步</small></div><span>{selected.config.discoveredModels.length}</span></header><div>{selected.config.discoveredModels.filter((model): model is string => typeof model === "string").map((model) => <span className={model === form.textModel || model === form.visionModel || model === form.imageModel || model === form.embeddingModel ? "is-configured" : ""} key={model}>{model}</span>)}</div></div>}
                 {form.platform === "custom" && <div className="api-form-grid api-advanced-grid"><label>健康检查路径<input value={form.healthPath} onChange={(event) => updateForm({ ...form, healthPath: event.target.value })} placeholder="/health" /></label><label>通信测试路径<input value={form.testPath} onChange={(event) => updateForm({ ...form, testPath: event.target.value })} placeholder="/v1/ping" /></label></div>}
                 <div className="api-switch-row"><label><button type="button" className={`switch ${form.enabled ? "is-on" : ""}`} onClick={() => updateForm({ ...form, enabled: !form.enabled })}><i /></button><span><strong>启用渠道</strong><small>关闭后不参与运行时路由</small></span></label><label><button type="button" className={`switch ${form.isDefault ? "is-on" : ""}`} onClick={() => updateForm({ ...form, isDefault: !form.isDefault })}><i /></button><span><strong>设为优先渠道</strong><small>相同平台和能力优先使用</small></span></label></div>
               </section>
@@ -161,14 +180,18 @@ export default function AdminPage() {
             <header><span><RadioTower size={19} /></span><div><h2>连接与通信验证</h2><p>保存后可执行两级测试</p></div></header>
             {activeId === "new" || !selected ? <div className="api-test-empty"><Cable size={24} /><p>先保存渠道，再验证服务连接。</p></div> : <>
               <div className="api-endpoint-preview"><p>当前目标</p><strong>{selected.baseUrl}</strong><span>{selected.defaultModel || "未指定测试模型"}</span></div>
-              <button className="api-test-button" disabled={test.isPending} onClick={() => test.mutate("connectivity")}><span><Activity size={18} /></span><div><strong>连接与鉴权</strong><small>验证地址、网络和 API Key，不产生模型输出</small></div></button>
-              <button className="api-test-button is-billable" disabled={test.isPending} onClick={() => test.mutate("communication")}><span><Sparkles size={18} /></span><div><strong>真实最小通信</strong><small>调用测试模型；图片渠道可能产生少量费用</small></div></button>
+              <button className="api-test-button" disabled={test.isPending} onClick={() => test.mutate({ mode: "connectivity" })}><span><Activity size={18} /></span><div><strong>连接、鉴权与模型同步</strong><small>验证地址和 API Key，并同步平台模型目录</small></div></button>
+              {selected.capabilities.includes("text") && <button className="api-test-button is-billable" disabled={test.isPending} onClick={() => test.mutate({ mode: "communication", capability: "text" })}><span><MessageSquareText size={18} /></span><div><strong>真实文本通信</strong><small>使用配置的文本模型完成最小响应</small></div></button>}
+              {selected.capabilities.includes("vision") && <button className="api-test-button is-billable" disabled={test.isPending} onClick={() => test.mutate({ mode: "communication", capability: "vision" })}><span><Eye size={18} /></span><div><strong>真实视觉理解</strong><small>提交最小图片，验证多模态模型响应</small></div></button>}
+              {selected.capabilities.includes("image") && <button className="api-test-button is-billable" disabled={test.isPending} onClick={() => test.mutate({ mode: "communication", capability: "image" })}><span><ImageIcon size={18} /></span><div><strong>真实图片通信</strong><small>调用图片模型生成最小测试图，可能产生少量费用</small></div></button>}
+              {selected.capabilities.includes("embedding") && <button className="api-test-button is-billable" disabled={test.isPending} onClick={() => test.mutate({ mode: "communication", capability: "embedding" })}><span><Database size={18} /></span><div><strong>真实向量通信</strong><small>验证嵌入模型和向量返回结构</small></div></button>}
+              {selected.capabilities.includes("web_search") && <button className="api-test-button is-billable" disabled={test.isPending} onClick={() => test.mutate({ mode: "communication", capability: "web_search" })}><span><Search size={18} /></span><div><strong>真实联网搜索</strong><small>调用秘塔搜索并验证正文与来源返回</small></div></button>}
               {test.isPending && <div className="api-test-running"><LoaderCircle className="spin" size={18} /><span>正在等待平台响应…</span></div>}
               {(testResult || selected.lastTestedAt) && <TestReport result={testResult} channel={selected} />}
               {test.error && <div className="api-test-report is-failed"><XCircle size={18} /><div><strong>测试请求失败</strong><p>{test.error.message}</p></div></div>}
               <div className="api-test-policy"><ShieldCheck size={15} /><p>测试响应只保留状态、耗时和脱敏摘要，不保存模型正文或密钥。</p></div>
             </>}
-            <section className="api-system-mini"><h3>基础服务</h3><HealthRow icon={Database} label="PostgreSQL" ok={data?.database} /><HealthRow icon={Server} label="Workflow Worker" ok={data?.status === "ready"} /><HealthRow icon={ImageIcon} label="图片能力" ok={data?.imageGenerationConfigured} /><footer>AgentHub {data?.version ?? "1.2.0"} · {data?.runtimeMode ?? "hybrid"}</footer></section>
+            <section className="api-system-mini"><h3>基础服务</h3><HealthRow icon={Database} label="PostgreSQL" ok={data?.database} /><HealthRow icon={Server} label={`Workflow Worker${data?.activeWorkerCount ? ` (${data.activeWorkerCount})` : ""}`} ok={data?.worker} /><HealthRow icon={ImageIcon} label={data?.imageGenerationConfigured ? "图片能力 · 已配置" : "图片能力"} ok={data?.imageGenerationVerified} /><footer>AgentHub {data?.version ?? "1.3.0"} · {data?.runtimeMode ?? "real"}</footer></section>
           </aside>
         </div>
       </div>
@@ -179,13 +202,17 @@ export default function AdminPage() {
 function ChannelCard({ channel, active, onClick }: { channel: ApiChannel; active: boolean; onClick: () => void }) {
   return <button className={`api-channel-card ${active ? "is-active" : ""}`} onClick={onClick}><span className={`api-platform-mark platform-${channel.platform}`}><PlatformIcon platform={channel.platform} /></span><div><header><strong>{channel.name}</strong>{channel.isDefault && <i>优先</i>}</header><p>{channel.baseUrl}</p><footer>{channel.capabilities.slice(0, 3).map((item) => <span key={item}>{capabilityLabel(item)}</span>)}{channel.capabilities.length > 3 && <span>+{channel.capabilities.length - 3}</span>}</footer></div><i className={`api-channel-dot state-${channel.enabled ? channel.lastTestStatus : "disabled"}`} /></button>;
 }
-function PlatformIcon({ platform }: { platform: ApiChannel["platform"] }) { if (platform === "ollama") return <Server size={19} />; if (platform === "anthropic") return <Cpu size={19} />; if (platform === "custom") return <Cable size={19} />; return <Cloud size={19} />; }
-function TestReport({ result, channel }: { result: TestResult | null; channel: ApiChannel }) { const success = result ? result.status === "success" : channel.lastTestStatus === "success"; return <div className={`api-test-report ${success ? "is-success" : "is-failed"}`}>{success ? <CheckCircle2 size={18} /> : <XCircle size={18} />}<div><strong>{success ? "验证通过" : "验证失败"}</strong><p>{result?.message ?? channel.lastTestMessage}</p><small>{result?.latencyMs ?? channel.lastTestLatencyMs ?? 0} ms · {result?.mode === "communication" || channel.lastTestMode === "communication" ? "真实通信" : "连接鉴权"}</small>{result?.detail?.models?.length ? <div>{result.detail.models.slice(0, 5).map((model) => <span key={model}>{model}</span>)}</div> : null}</div></div>; }
+function PlatformIcon({ platform }: { platform: ApiChannel["platform"] }) { if (platform === "ollama") return <Server size={19} />; if (platform === "anthropic") return <Cpu size={19} />; if (platform === "gpt_fastapi") return <Bot size={19} />; if (platform === "metaso") return <Search size={19} />; if (platform === "custom") return <Cable size={19} />; return <Cloud size={19} />; }
+function TestReport({ result, channel }: { result: TestResult | null; channel: ApiChannel }) { const success = result ? result.status === "success" : channel.lastTestStatus === "success"; return <div className={`api-test-report ${success ? "is-success" : "is-failed"}`}>{success ? <CheckCircle2 size={18} /> : <XCircle size={18} />}<div><strong>{success ? "验证通过" : "验证失败"}</strong><p>{result?.message ?? channel.lastTestMessage}</p><small>{result?.latencyMs ?? channel.lastTestLatencyMs ?? 0} ms · {result?.mode === "communication" || channel.lastTestMode?.startsWith("communication") ? `真实${result?.capability === "image" ? "图片" : "文本"}通信` : "连接鉴权"}</small>{result?.detail?.models?.length ? <div>{result.detail.models.slice(0, 5).map((model) => <span key={model}>{model}</span>)}</div> : null}</div></div>; }
 function HealthRow({ icon: Icon, label, ok }: { icon: typeof Database; label: string; ok: boolean | undefined }) { return <div><span><Icon size={14} />{label}</span><strong className={ok ? "health-ok" : "health-wait"}>{ok ? "正常" : "检查中"}</strong></div>; }
-function platformLabel(value: ApiChannel["platform"]) { return ({ openai: "OPENAI COMPATIBLE", ollama: "OLLAMA LOCAL", anthropic: "ANTHROPIC", custom: "CUSTOM REST API" } as const)[value]; }
+function platformLabel(value: ApiChannel["platform"]) { return ({ openai: "OPENAI COMPATIBLE", ollama: "OLLAMA LOCAL", anthropic: "ANTHROPIC", gpt_fastapi: "GPT-FASTAPI", metaso: "METASO SEARCH", custom: "CUSTOM REST API" } as const)[value]; }
 function testStatusLabel(value: string) { return ({ success: "最近验证通过", failed: "最近验证失败", untested: "尚未验证" } as Record<string, string>)[value] ?? value; }
 function capabilityLabel(value: string) { return capabilityOptions.find((item) => item.key === value)?.label ?? value; }
 function toggleValue(values: string[], value: string) { return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]; }
 function slug(value: string) { return value.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64); }
-function channelToForm(channel: ApiChannel): ChannelForm { return { key: channel.key, name: channel.name, platform: channel.platform, capabilities: channel.capabilities, baseUrl: channel.baseUrl, authType: channel.authType, authHeaderName: channel.authHeaderName ?? "", apiKey: "", defaultModel: channel.defaultModel ?? "", enabled: channel.enabled, isDefault: channel.isDefault, healthPath: String(channel.config.healthPath ?? ""), testPath: String(channel.config.testPath ?? "") }; }
-function changePlatform(platform: ChannelForm["platform"], form: ChannelForm, setForm: (value: ChannelForm) => void) { const defaults = platform === "ollama" ? { baseUrl: "http://127.0.0.1:11434", authType: "none" as const } : platform === "anthropic" ? { baseUrl: "https://api.anthropic.com/v1", authType: "x-api-key" as const } : platform === "custom" ? { baseUrl: "https://", authType: "bearer" as const } : { baseUrl: "https://api.openai.com/v1", authType: "bearer" as const }; setForm({ ...form, platform, ...defaults }); }
+function channelToForm(channel: ApiChannel): ChannelForm { const models = isRecord(channel.config.models) ? channel.config.models : {}; const model = (key: string) => typeof models[key] === "string" ? String(models[key]) : ""; const textModel = model("text") || (channel.capabilities.includes("text") ? channel.defaultModel ?? "" : ""); const metadata = isRecord(channel.config.modelMetadata) && isRecord(channel.config.modelMetadata[textModel]) ? channel.config.modelMetadata[textModel] : {}; const structuredMode = channel.config.structuredMode === "json_schema" || channel.config.structuredMode === "json_object" ? channel.config.structuredMode : "auto"; const thinkingType = channel.config.thinkingType === "auto" || channel.config.thinkingType === "enabled" || channel.config.thinkingType === "disabled" ? channel.config.thinkingType : "default"; return { key: channel.key, name: channel.name, platform: channel.platform, capabilities: channel.capabilities, baseUrl: channel.baseUrl, authType: channel.authType, authHeaderName: channel.authHeaderName ?? "", apiKey: "", defaultModel: channel.defaultModel ?? "", textModel, visionModel: model("vision"), imageModel: model("image") || (channel.capabilities.includes("image") ? channel.defaultModel ?? "" : ""), embeddingModel: model("embedding"), contextWindow: stringNumber(metadata.contextWindow ?? channel.config.contextWindow), maxOutputTokens: stringNumber(metadata.maxOutputTokens ?? channel.config.maxOutputTokens), temperature: stringNumber(channel.config.temperature, "0"), timeoutMs: stringNumber(channel.config.timeoutMs, "300000"), structuredAttempts: stringNumber(channel.config.structuredAttempts, "3"), structuredMode, streamStructured: channel.config.streamStructured !== false, thinkingType, enabled: channel.enabled, isDefault: channel.isDefault, healthPath: String(channel.config.healthPath ?? ""), testPath: String(channel.config.testPath ?? "") }; }
+function changePlatform(platform: ChannelForm["platform"], form: ChannelForm, setForm: (value: ChannelForm) => void) { const defaults = platform === "ollama" ? { baseUrl: "http://127.0.0.1:11434", authType: "none" as const } : platform === "anthropic" ? { baseUrl: "https://api.anthropic.com/v1", authType: "x-api-key" as const } : platform === "gpt_fastapi" ? { baseUrl: "http://192.168.10.48:3061", authType: "bearer" as const } : platform === "metaso" ? { baseUrl: "https://metaso.cn", authType: "bearer" as const } : platform === "custom" ? { baseUrl: "https://", authType: "bearer" as const } : { baseUrl: "https://api.openai.com/v1", authType: "bearer" as const }; setForm({ ...form, platform, ...defaults, ...(platform === "gpt_fastapi" ? { key: form.key || "gpt-fastapi", name: form.name || "GPT-FastAPI", capabilities: ["gpt_web_search", "gpt_image_generation", "gpt_file_read", "gpt_knowledge_retrieval", "gpt_structured_output"], defaultModel: "catgpt-browser", textModel: "", visionModel: "", imageModel: "", embeddingModel: "" } : platform === "metaso" ? { key: form.key || "metaso-web-search", name: form.name || "秘塔 AI 搜索", capabilities: ["web_search"], defaultModel: "", textModel: "", visionModel: "", imageModel: "", embeddingModel: "" } : {}) }); }
+function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
+function positiveNumber(value: string) { const parsed = Number(value); return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined; }
+function finiteNumber(value: string, fallback: number) { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : fallback; }
+function stringNumber(value: unknown, fallback = "") { return typeof value === "number" && Number.isFinite(value) ? String(value) : fallback; }

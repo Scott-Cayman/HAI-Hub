@@ -5,6 +5,7 @@ import type {
 } from "@agenthub/agent-os";
 import {
   canonicalWorkflowHash,
+  preflightWorkflow,
   validateWorkflow
 } from "@agenthub/agent-os";
 import {
@@ -24,16 +25,26 @@ import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 export type RuntimeStatus =
   | "queued"
   | "running"
+  | "pausing"
+  | "paused"
   | "waiting_human"
   | "completed"
   | "failed"
   | "canceled";
 
+/** A cooperative control signal that leaves the durable graph checkpoint intact. */
+export class RuntimePauseSignal extends Error {
+  constructor(public readonly runId: string) {
+    super("运行已在持久化检查点暂停");
+    this.name = "RuntimePauseSignal";
+  }
+}
+
 export type CompiledWorkflow = {
   definition: WorkflowDefinition;
   order: string[];
   definitionHash: string;
-  runtime: "mock" | "langgraph";
+  runtime: "langgraph";
   durable: boolean;
 };
 
@@ -139,7 +150,9 @@ const allowedActions: HumanDecision["action"][] = [
 function validateAndOrder(definition: WorkflowDefinition): string[] {
   const validation = validateWorkflow(definition);
   if (!validation.valid) throw new Error(validation.errors.join("；"));
-  return validation.order;
+  const preflight = preflightWorkflow(definition);
+  if (!preflight.executable) throw new Error(preflight.issues.filter((issue) => issue.severity === "error").map((issue) => issue.message).join("；"));
+  return preflight.order;
 }
 
 function emptyHandle(runId: string, status: RuntimeStatus): RunHandle {
@@ -150,61 +163,6 @@ function emptyHandle(runId: string, status: RuntimeStatus): RunHandle {
     waitingNodeId: null,
     visitedNodeIds: []
   };
-}
-
-export class MockRuntimeAdapter implements WorkflowRuntimeAdapter {
-  private readonly runs = new Map<string, RunHandle>();
-
-  async compile(definition: WorkflowDefinition): Promise<CompiledWorkflow> {
-    const order = validateAndOrder(definition);
-    return {
-      definition,
-      order,
-      definitionHash: canonicalWorkflowHash(definition),
-      runtime: "mock",
-      durable: false
-    };
-  }
-
-  async start(input: {
-    runId: string;
-    definition: WorkflowDefinition;
-  }): Promise<RunHandle> {
-    const compiled = await this.compile(input.definition);
-    const handle: RunHandle = {
-      ...emptyHandle(input.runId, "running"),
-      currentNodeId: compiled.order[0] ?? null
-    };
-    this.runs.set(input.runId, handle);
-    return handle;
-  }
-
-  async resume(input: {
-    runId: string;
-    definition: WorkflowDefinition;
-    decision: HumanDecision;
-  }): Promise<RunHandle> {
-    await this.compile(input.definition);
-    const current = await this.getStatus(input.runId);
-    const handle: RunHandle = {
-      ...current,
-      status: input.decision.action === "reject" ? "canceled" : "running",
-      waitingNodeId: null
-    };
-    this.runs.set(input.runId, handle);
-    return handle;
-  }
-
-  async cancel(runId: string): Promise<void> {
-    const current = this.runs.get(runId) ?? emptyHandle(runId, "queued");
-    this.runs.set(runId, { ...current, status: "canceled" });
-  }
-
-  async getStatus(runId: string): Promise<RunHandle> {
-    return this.runs.get(runId) ?? emptyHandle(runId, "queued");
-  }
-
-  async close(): Promise<void> {}
 }
 
 export type LangGraphRuntimeOptions = {
@@ -396,7 +354,7 @@ export class LangGraphRuntimeAdapter implements WorkflowRuntimeAdapter {
               maxAttempts: node.retryPolicy.maxAttempts,
               initialInterval: node.retryPolicy.backoffMs,
               jitter: false,
-              retryOn: () => true
+              retryOn: (error) => !(error instanceof RuntimePauseSignal)
             }
           }
         );

@@ -486,7 +486,7 @@ async function executeRuntimeNode(input: RuntimeNodeExecutionInput) {
     if (isEmployeeSoloWorkflow(bundle.definition)) {
       await acceptProjectTask(input.runId, input.node.id, "单员工试运行成果已真实生成并保存，直接进入交付归档。", { artifactId: result.artifactId, nodeRunId: nodeRun.id, solo: true });
       if (input.node.nodeType !== "deliverable") {
-        await addManagerMessage({ projectId: bundle.project.id, runId: input.runId, role: "manager", messageType: "task_accepted", content: `“${input.node.name}”已经完成，真实成果已保存并正在整理交付结果。`, metadata: { nodeId: input.node.id, artifactId: result.artifactId, acceptance: true, solo: true } });
+        await addManagerMessage({ projectId: bundle.project.id, runId: input.runId, role: "manager", messageType: "solo_task_completed", content: `“${input.node.name}”已经完成，真实成果已保存并正在整理交付结果。`, metadata: { nodeId: input.node.id, artifactId: result.artifactId, acceptance: true, solo: true } });
       }
     } else if (input.node.nodeType === "manager") {
       await acceptProjectTask(input.runId, input.node.id, "PM 已完成项目规划或阶段统筹，并将结果写入任务台账。", { artifactId: result.artifactId, nodeRunId: nodeRun.id });

@@ -43,6 +43,7 @@ const nodeTypes = { workflowNode: WorkflowNodeCard };
 const edgeTypes = { workflowEdge: WorkflowEdge };
 
 export function LiveWorkflowFactory({ definition, employees, snapshot, events, statusByNode, onOpenArtifact, onOpenDelivery }: Props) {
+  const soloMode = definition.metadata?.mode === "employee_solo";
   const enabledNodes = useMemo(() => definition.nodes.filter((node) => node.enabled), [definition.nodes]);
   const [manualNodeId, setManualNodeId] = useState<string | null>(null);
   const [detailsPreference, setDetailsPreference] = useState<boolean | null>(null);
@@ -177,7 +178,7 @@ export function LiveWorkflowFactory({ definition, employees, snapshot, events, s
   return (
     <section className={`project-factory-panel is-${snapshot?.status ?? "draft"} ${detailsOpen ? "is-details-open" : "is-details-collapsed"}`}>
       <header>
-        <div><p>LIVE WORKFLOW</p><h2>工作流实时画布</h2><span>沿用配置画布，节点状态、成果流转和 PM 汇报连线实时更新</span></div>
+        <div><p>LIVE WORKFLOW</p><h2>工作流实时画布</h2><span>{soloMode ? "当前员工独立执行，任务成果会直接流入交付结果" : "沿用配置画布，节点状态、成果流转和 PM 汇报连线实时更新"}</span></div>
         <div className={`project-factory-state is-${snapshot?.status ?? "draft"}`}><i />{factoryState(snapshot?.status, activeCount)}</div>
       </header>
       <div className="project-factory-canvas runtime-flow-stage">
@@ -229,7 +230,7 @@ export function LiveWorkflowFactory({ definition, employees, snapshot, events, s
             {outputText && <section><label><Sparkles size={12}/> 实时输出</label><p>{streamPreview(outputText)}</p></section>}
             {!thinkingText && !outputText && selectedStatus === "running" && <div className="project-stage-pending"><Sparkles size={17}/><span><strong>{latestModelStarted ? hasFirstByte ? "模型正在持续生成" : "模型请求已发出，等待首段输出" : "正在整理上游输入"}</strong><small>{latestActivity ? `最近活动 ${formatElapsed(Math.max(0, runtimeClock - new Date(latestActivity.createdAt).getTime()))}前` : "运行事件到达后会自动更新"}</small></span></div>}
             {!thinkingText && !outputText && selectedStatus === "waiting_human" && <div className="project-stage-pending is-review"><CircleAlert size={17}/><span><strong>正在等待你的确认</strong><small>请在上方确认区决定是否继续流转</small></span></div>}
-            {!thinkingText && !outputText && ["waiting", "queued"].includes(selectedStatus) && <div className="project-stage-pending is-waiting"><Clock3 size={17}/><span><strong>等待上游交付</strong><small>前置环节验收后，PM 会自动下放本任务</small></span></div>}
+            {!thinkingText && !outputText && ["waiting", "queued"].includes(selectedStatus) && <div className="project-stage-pending is-waiting"><Clock3 size={17}/><span><strong>等待上游交付</strong><small>{soloMode ? "前置步骤完成后会自动进入本任务" : "前置环节验收后，PM 会自动下放本任务"}</small></span></div>}
             {!thinkingText && !outputText && selectedStatus === "completed" && <div className="project-stage-pending is-complete"><Check size={17}/><span><strong>本环节已完成</strong><small>{selectedArtifacts.length ? `已沉淀 ${selectedArtifacts.length} 份可预览成果` : "执行记录已归档"}</small></span></div>}
             {selectedStatus === "failed" && <div className="project-stage-pending is-error"><CircleAlert size={17}/><span><strong>{failureHeading(String(latestFailure?.payload.error ?? snapshot?.error ?? ""))}</strong><small>{friendlyRuntimeError(String(latestFailure?.payload.error ?? snapshot?.error ?? ""))}</small></span></div>}
           </div>

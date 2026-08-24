@@ -69,12 +69,13 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
   const messageListRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messages = useMemo(() => [...(workspace.data?.managerMessages ?? []), ...localMessages], [workspace.data?.managerMessages, localMessages]);
+  const workspaceSoloMode = workspace.data?.definition.metadata?.mode === "employee_solo";
   const managerFeed = useMemo<ManagerFeedItem[]>(() => {
     const messageTypes = new Set(messages.map((item) => item.messageType).filter(Boolean));
-    const progress = events.filter((event) => !isPersistedProgress(event.eventType, messageTypes)).map(managerProgressFromEvent).filter((item): item is ManagerProgress => !!item);
-    const visibleMessages = messages.map(managerMessageToFeedItem);
+    const progress = events.filter((event) => !isPersistedProgress(event.eventType, messageTypes)).map((event) => managerProgressFromEvent(event, workspaceSoloMode)).filter((item): item is ManagerProgress => !!item);
+    const visibleMessages = messages.map((item) => managerMessageToFeedItem(item, workspaceSoloMode));
     return [...visibleMessages, ...progress].sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime());
-  }, [events, messages]);
+  }, [events, messages, workspaceSoloMode]);
 
   useEffect(() => {
     if (!runId) return;
@@ -164,7 +165,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   const definition = workspace.data.definition;
   const employees = workspace.data.employees;
-  const soloMode = definition.metadata?.mode === "employee_solo";
+  const soloMode = workspaceSoloMode;
   const snapshot = run.data;
   const statusByNode = Object.fromEntries(snapshot?.nodeRuns.map((nodeRun) => [nodeRun.nodeId, nodeRun.status]) ?? []) as Record<string, NodeRunStatus>;
   const assignedIds = new Set(definition.nodes.map((node) => node.assigneeEmployeeId).filter(Boolean));
@@ -224,7 +225,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             {formalDelivery ? <button type="button" onClick={() => setDeliveryOpen(true)}><PackageCheck size={14} /> 查看结果 <ChevronRight size={13} /></button> : !runId ? <Link href={`/projects/${projectId}/workflow`}>配置并启动 <ChevronRight size={13} /></Link> : null}
           </section>
           <div className="project-space-tools">
-            <Link href={`/projects/${projectId}/workflow`}><Layers3 size={15} /> 编辑工作流</Link>
+            <Link href={soloEmployee ? `/employees/${soloEmployee.id}` : `/projects/${projectId}/workflow`}><Layers3 size={15} /> {soloMode ? "员工配置" : "编辑工作流"}</Link>
             <button type="button" aria-label="刷新项目空间" onClick={refreshWorkspace}><RefreshCw size={17} /></button>
             {(snapshot?.status === "queued" || snapshot?.status === "running" || snapshot?.status === "pausing") && (
               <button
@@ -461,15 +462,15 @@ function employeeState(value: string) {
   return ({ waiting: "待命", ready: "阶段完成", running: "工作中", paused: "已暂停", completed: "已完成", waiting_human: "待确认", failed: "需处理" } as Record<string, string>)[value] ?? value;
 }
 
-function managerProgressFromEvent(event: RunEvent): ManagerProgress | null {
+function managerProgressFromEvent(event: RunEvent, solo = false): ManagerProgress | null {
   const title = String(event.payload.title ?? event.payload.nodeName ?? "当前任务");
   const assignee = String(event.payload.assignee ?? "项目员工");
   const note = String(event.payload.note ?? event.payload.error ?? "");
   const base = { id: `event-${event.id}`, role: "progress" as const, createdAt: event.createdAt };
-  if (event.eventType === "TASK_PLAN_CREATED") return { ...base, tone: "info", title: "项目计划已建立", content: `PM 已从全局拆解 ${Number(event.payload.taskCount ?? 0)} 项任务，并设置逐项验收标记。` };
-  if (event.eventType === "TASK_DISPATCHED") return { ...base, tone: "info", title: "PM 已下放任务", content: `「${title}」已交给 ${assignee}，正在等待阶段成果。` };
-  if (event.eventType === "TASK_SUBMITTED") return { ...base, tone: "info", title: "员工已递交成果", content: `「${title}」已送达 PM，正在进行验收检查。` };
-  if (event.eventType === "TASK_ACCEPTED") return { ...base, tone: "success", title: "PM 验收通过", content: `「${title}」已通过验收${note ? `：${note}` : "，下一项任务可以继续流转。"}` };
+  if (event.eventType === "TASK_PLAN_CREATED") return { ...base, tone: "info", title: solo ? "执行步骤已建立" : "项目计划已建立", content: solo ? `系统已建立 ${Number(event.payload.taskCount ?? 0)} 个执行步骤，并开始保存真实运行记录。` : `PM 已从全局拆解 ${Number(event.payload.taskCount ?? 0)} 项任务，并设置逐项验收标记。` };
+  if (event.eventType === "TASK_DISPATCHED") return { ...base, tone: "info", title: solo ? "员工开始执行" : "PM 已下放任务", content: solo ? `${assignee}已开始“${title}”。` : `「${title}」已交给 ${assignee}，正在等待阶段成果。` };
+  if (event.eventType === "TASK_SUBMITTED") return { ...base, tone: "info", title: "员工已递交成果", content: solo ? `「${title}」已经完成，正在写入交付记录。` : `「${title}」已送达 PM，正在进行验收检查。` };
+  if (event.eventType === "TASK_ACCEPTED") return { ...base, tone: "success", title: solo ? "成果已记录" : "PM 验收通过", content: `「${title}」已通过验收${note ? `：${note}` : solo ? "，真实成果已保存。" : "，下一项任务可以继续流转。"}` };
   if (event.eventType === "TASK_REJECTED") return { ...base, tone: "warning", title: "PM 已退回修改", content: `「${title}」未通过本轮验收${note ? `：${note}` : "，已带着修改意见重新下放。"}` };
   if (event.eventType === "WAITING_HUMAN") return { ...base, tone: "warning", title: "需要你的确认", content: `「${title}」已暂停在人工检查点，请查看成果后决定继续、修改或终止。` };
   if (event.eventType === "RUN_PAUSE_REQUESTED") return { ...base, tone: "warning", title: "正在保存执行状态", content: "当前环节会先完整落库，随后停止，不会产生半截成果。" };
@@ -480,11 +481,11 @@ function managerProgressFromEvent(event: RunEvent): ManagerProgress | null {
   return null;
 }
 
-function managerMessageToFeedItem(item: ManagerMessage): ManagerFeedItem {
+function managerMessageToFeedItem(item: ManagerMessage, solo = false): ManagerFeedItem {
   if (item.role !== "manager" || !item.messageType || item.messageType === "chat") return item;
   const presentation = ({
-    task_plan: ["PM 已完成全局拆解", "info"],
-    task_accepted: ["PM 验收通过", "success"],
+    task_plan: [solo ? "执行步骤已建立" : "PM 已完成全局拆解", "info"],
+    task_accepted: [solo ? "成果已记录" : "PM 验收通过", "success"],
     human_confirmation: ["需要你的确认", "warning"],
     run_completed: ["项目流程已完成", "success"],
     run_paused: ["项目执行已暂停", "warning"],
@@ -497,6 +498,7 @@ function managerMessageToFeedItem(item: ManagerMessage): ManagerFeedItem {
 }
 
 function isPersistedProgress(eventType: string, messageTypes: Set<string | undefined>) {
+  if (eventType === "TASK_ACCEPTED" && messageTypes.has("solo_task_completed")) return true;
   const mapped = ({ TASK_PLAN_CREATED: "task_plan", TASK_ACCEPTED: "task_accepted", WAITING_HUMAN: "human_confirmation", RUN_PAUSED: "run_paused", RUN_COMPLETED: "run_completed", RUN_CANCELED: "run_canceled" } as Record<string, string>)[eventType];
   return !!mapped && messageTypes.has(mapped);
 }

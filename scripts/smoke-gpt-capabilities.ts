@@ -18,8 +18,10 @@ const route: GptFastApiRoute = {
   channelId: "smoke-test",
   baseUrl: process.env.GPT_FASTAPI_BASE_URL?.trim() || "http://192.168.10.48:3061",
   apiKey,
+  ...(process.env.GPT_FASTAPI_AGENT_ID?.trim() ? { agentId: process.env.GPT_FASTAPI_AGENT_ID.trim() } : {}),
   taskMachine: "agenthub-smoke-test",
-  timeoutMs: 300_000
+  timeoutMs: Number(process.env.GPT_FASTAPI_TIMEOUT_MS ?? 300_000),
+  imageTimeoutMs: Number(process.env.GPT_FASTAPI_IMAGE_TIMEOUT_MS ?? 720_000)
 };
 const client = new GptFastApiClient(route);
 const tempRoot = join("/tmp", `agenthub-gpt-smoke-${process.pid}`);
@@ -30,7 +32,7 @@ const contextBase = { projectId: "smoke-project", runId: "smoke-run", nodeRunId:
 const requested = new Set((process.env.GPT_SMOKE_ONLY?.trim() || "gpt_web_search,gpt_image_generation,gpt_file_read,gpt_knowledge_retrieval,gpt_structured_output").split(",").map((value) => value.trim()).filter(Boolean));
 
 async function createSession(capability: string) {
-  const session = await client.createSession({ title: `AgentHub ${capability} smoke test`, agentId: `agenthub-smoke-${capability}` });
+  const session = await client.createSession({ title: `AgentHub ${capability} smoke test` });
   sessionIds.push(session.id);
   return session.id;
 }

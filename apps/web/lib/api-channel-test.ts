@@ -1,4 +1,5 @@
 import { getApiChannelRuntime, recordApiChannelTest } from "@agenthub/db";
+import { GptFastApiClient, type GptFastApiRoute } from "@agenthub/capabilities";
 import { fetchWithResolvedIpv4 } from "@agenthub/model-router";
 
 export type ApiChannelTestMode = "connectivity" | "communication";
@@ -28,15 +29,9 @@ type RuntimeChannel = NonNullable<Awaited<ReturnType<typeof getApiChannelRuntime
 async function testConnectivity(channel: RuntimeChannel) {
   const baseUrl = normalizedHttpUrl(channel.baseUrl);
   if (channel.platform === "gpt_fastapi") {
-    const identityResponse = await channelFetch(joinUrl(baseUrl, "/v1/me"), { method: "GET", headers: authHeaders(channel), signal: AbortSignal.timeout(15_000), cache: "no-store" });
-    const identityText = await responseText(identityResponse);
-    if (!identityResponse.ok) throw new Error(`GPT-FastAPI 鉴权失败（HTTP ${identityResponse.status}）：${identityText.slice(0, 220)}`);
-    const identity = safeRecord(identityText);
-    const poolResponse = await channelFetch(joinUrl(baseUrl, "/v1/pool/status"), { method: "GET", headers: authHeaders(channel), signal: AbortSignal.timeout(15_000), cache: "no-store" });
-    const poolText = await responseText(poolResponse);
-    if (!poolResponse.ok) throw new Error(`GPT-FastAPI Worker 池检查失败（HTTP ${poolResponse.status}）：${poolText.slice(0, 220)}`);
-    const pool = safeRecord(poolText);
-    return { message: `GPT-FastAPI 鉴权通过（项目 ${String(identity.project_id ?? "unknown")} · Worker ${String(pool.available ?? "?")}/${String(pool.capacity ?? "?")} 可用）`, models: ["catgpt-browser"], statusCode: poolResponse.status };
+    const client = new GptFastApiClient(gptFastApiRoute(channel, "channel-connectivity"));
+    const [identity, pool] = await Promise.all([client.getIdentity(), client.getPoolStatus()]);
+    return { message: `GPT-FastAPI 鉴权与员工身份通过（项目 ${String(identity.project_id ?? "unknown")} · Agent ${String(identity.agent_id ?? stringConfig(channel.config.agentId) ?? "单智能体")} · Worker ${String(pool.available ?? "?")}/${String(pool.capacity ?? "?")} 可用）`, models: ["catgpt-browser"], statusCode: 200 };
   }
   if (channel.platform === "metaso") {
     const response = await metaSoSearch(channel, "请简要说明秘塔 AI 搜索是什么，并给出一个公开来源。");
@@ -59,7 +54,7 @@ async function testCommunication(channel: RuntimeChannel, capability?: ApiChanne
   if (!model && channel.platform !== "custom" && channel.platform !== "gpt_fastapi" && channel.platform !== "metaso") throw new Error("请先配置测试模型");
   let response: Response;
   if (channel.platform === "gpt_fastapi") {
-    response = await channelFetch(joinUrl(baseUrl, "/v1/pool/status"), { method: "GET", headers: authHeaders(channel), signal: AbortSignal.timeout(15_000), cache: "no-store" });
+    return testGptFastApiCommunication(channel, capability);
   } else if (channel.platform === "metaso") {
     response = await metaSoSearch(channel, "请搜索 AgentHub 多智能体工作流的公开资料，并简要回答且保留来源。");
   } else if (channel.platform === "ollama") {
@@ -85,6 +80,58 @@ async function testCommunication(channel: RuntimeChannel, capability?: ApiChanne
     return { message: `秘塔真实联网搜索通过（${Array.isArray(data.references) ? data.references.length : 0} 个来源）`, models: ["metaso-search-v2"], statusCode: response.status };
   }
   return { message: `真实通信通过（${channel.platform === "gpt_fastapi" ? "GPT-FastAPI Worker 池" : model || channel.name} · HTTP ${response.status}）`, models: model ? [model] : channel.platform === "gpt_fastapi" ? ["catgpt-browser"] : [], statusCode: response.status };
+}
+
+async function testGptFastApiCommunication(channel: RuntimeChannel, capability?: ApiChannelCapability) {
+  const key = capability ?? "gpt_web_search";
+  const client = new GptFastApiClient(gptFastApiRoute(channel, `channel-test-${key}`));
+  const session = await client.createSession({ title: `AgentHub ${key} communication test` });
+  let remoteFileId: string | undefined;
+  try {
+    if (key === "gpt_image_generation") {
+      const image = await client.generateImage(session.id, "一张用于接口验收的极简白底图标：中央一个蓝色圆点，无文字，正方形构图。");
+      if (!image.bytes.byteLength) throw new Error("GPT 图像生成未返回有效图片字节");
+      return { message: `GPT 图像生成真实通信通过（${image.bytes.byteLength} 字节）`, models: [image.modelId], statusCode: 200 };
+    }
+    if (key === "gpt_structured_output") {
+      const result = await client.createStructuredResponse(session.id, "只返回合法 JSON 对象，不要 Markdown。", "返回 status=ok 和 count=1。");
+      const parsed = JSON.parse(result.text) as Record<string, unknown>;
+      if (parsed.status !== "ok" || Number(parsed.count) !== 1) throw new Error("GPT 结构化输出未通过字段校验");
+      return { message: "GPT 结构化输出真实通信通过（JSON 字段校验成功）", models: ["catgpt-browser"], statusCode: 200 };
+    }
+    if (key === "gpt_file_read" || key === "gpt_knowledge_retrieval") {
+      const marker = `AGENTHUB_${key.toUpperCase()}_${Date.now()}`;
+      const uploaded = await client.uploadFile(session.id, { filename: "agenthub-capability-check.txt", mimeType: "text/plain", bytes: new TextEncoder().encode(`marker=${marker}`) });
+      remoteFileId = uploaded.id;
+      const prompt = key === "gpt_file_read" ? "读取附件并只返回 marker 的完整值。" : "从附件中检索 marker，并只返回完整值。";
+      const result = await client.sendMessage(session.id, prompt, [uploaded.id]);
+      if (!result.message.includes(marker)) throw new Error(`${key} 未返回附件中的验收标记`);
+      return { message: `${key === "gpt_file_read" ? "GPT 文件读取" : "GPT 知识检索"}真实通信通过（附件上传、引用与内容校验成功）`, models: ["catgpt-browser"], statusCode: 200 };
+    }
+    const result = await client.sendMessage(session.id, key === "gpt_web_search"
+      ? "联网查找 OpenAI 官方首页，只回复一句说明和至少一个以 https:// 开头的完整来源 URL。"
+      : "只回复 OK。");
+    if (key === "gpt_web_search" && !/https:\/\//i.test(result.message)) throw new Error("GPT 联网搜索未返回可核验来源 URL");
+    if (!result.message.trim()) throw new Error("GPT-FastAPI 未返回文本结果");
+    return { message: `${key === "gpt_web_search" ? "GPT 联网搜索" : "GPT 文本"}真实通信通过`, models: ["catgpt-browser"], statusCode: 200 };
+  } finally {
+    if (remoteFileId) await client.deleteFile(remoteFileId).catch(() => undefined);
+    await client.deleteSession(session.id).catch(() => undefined);
+  }
+}
+
+function gptFastApiRoute(channel: RuntimeChannel, taskName: string): GptFastApiRoute {
+  const remoteAgentId = stringConfig(channel.config.agentId);
+  return {
+    channelId: channel.id,
+    baseUrl: channel.baseUrl,
+    apiKey: channel.apiKey ?? "",
+    ...(remoteAgentId ? { agentId: remoteAgentId } : {}),
+    taskMachine: "agenthub-web",
+    taskName,
+    timeoutMs: numberConfig(channel.config.timeoutMs, 240_000),
+    imageTimeoutMs: numberConfig(channel.config.imageTimeoutMs, 720_000)
+  };
 }
 
 function metaSoSearch(channel: RuntimeChannel, question: string) {
@@ -161,6 +208,14 @@ function extractModels(payload: string, platform: string): string[] {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> { return typeof value === "object" && value !== null && !Array.isArray(value); }
+
+function stringConfig(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function numberConfig(value: unknown, fallback: number) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
+}
 
 function safeMessage(error: unknown, secret: string | null) {
   const message = error instanceof Error ? error.message : String(error);

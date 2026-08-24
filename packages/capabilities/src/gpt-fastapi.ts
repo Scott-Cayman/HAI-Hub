@@ -14,9 +14,12 @@ export type GptFastApiRoute = {
   channelId: string;
   baseUrl: string;
   apiKey: string;
+  /** Required by GPT-FastAPI projects created in multi-agent mode. */
+  agentId?: string;
   taskMachine?: string;
   taskName?: string;
   timeoutMs?: number;
+  imageTimeoutMs?: number;
 };
 
 export type GptFastApiAttachment = {
@@ -61,11 +64,12 @@ export class GptFastApiClient {
     return this.requestJson("/v1/pool/status", { method: "GET" }, 15_000);
   }
 
-  async createSession(input: { title: string; agentId: string }): Promise<{ id: string }> {
+  async createSession(input: { title: string; agentId?: string }): Promise<{ id: string }> {
+    const agentId = input.agentId?.trim() || this.route.agentId?.trim();
     const payload = await this.requestJson("/v1/sessions", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ title: input.title.slice(0, 200), agent_id: input.agentId.slice(0, 120) })
+      body: JSON.stringify({ title: input.title.slice(0, 200), ...(agentId ? { agent_id: agentId.slice(0, 120) } : {}) })
     });
     const id = stringValue(payload.id) ?? stringValue(payload.session_id);
     if (!id) throw new GptFastApiError("GPT-FastAPI 创建会话后未返回 session_id");
@@ -104,7 +108,7 @@ export class GptFastApiClient {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ model: "dall-e-3", session_id: sessionId, prompt, n: 1, response_format: "b64_json" })
-    }));
+    }, this.route.imageTimeoutMs ?? 720_000));
     const first = Array.isArray(payload.data) && isRecord(payload.data[0]) ? payload.data[0] : undefined;
     const encoded = first ? stringValue(first.b64_json) : undefined;
     if (encoded) return { bytes: new Uint8Array(Buffer.from(encoded, "base64")), mimeType: "image/png", modelId: "dall-e-3" };
@@ -159,8 +163,13 @@ export class GptFastApiClient {
     const text = await response.text();
     if (!response.ok) {
       const payload = safeJson(text);
-      const detail = stringValue(payload?.detail) ?? stringValue(payload?.message) ?? (text.slice(0, 500) || "请求失败");
-      throw new GptFastApiError(`GPT-FastAPI 请求失败（HTTP ${response.status}）：${this.redact(detail)}`, response.status, stringValue(payload?.code));
+      const upstream = errorDetail(payload, text);
+      const guidance = upstream.code === "AGENT_REQUIRED"
+        ? "；该 Project Token 是多智能体项目，请在 API 控制台填写已注册的远端 Agent ID"
+        : upstream.code === "AGENT_NOT_FOUND"
+          ? "；远端 Agent 不存在，请先在 GPT-FastAPI 中创建并授权后再填写 Agent ID"
+          : "";
+      throw new GptFastApiError(`GPT-FastAPI 请求失败（HTTP ${response.status}）：${this.redact(upstream.message)}${guidance}`, response.status, upstream.code);
     }
     if (!text.trim()) {
       if (allowEmpty) return {};
@@ -174,6 +183,7 @@ export class GptFastApiClient {
   private authHeaders(): Record<string, string> {
     return {
       authorization: `Bearer ${this.route.apiKey}`,
+      ...(this.route.agentId?.trim() ? { "x-agent-id": this.route.agentId.trim() } : {}),
       "x-task-machine": this.route.taskMachine ?? "agenthub-worker",
       "x-task-name": this.route.taskName ?? "gpt-capability"
     };
@@ -246,6 +256,16 @@ function safeJson(value: string): Record<string, unknown> | undefined {
   } catch {
     return undefined;
   }
+}
+
+function errorDetail(payload: Record<string, unknown> | undefined, fallback: string) {
+  const nested = payload && isRecord(payload.error) ? payload.error : undefined;
+  const message = stringValue(nested?.message)
+    ?? stringValue(payload?.detail)
+    ?? stringValue(payload?.message)
+    ?? (fallback.slice(0, 500) || "请求失败");
+  const code = stringValue(nested?.code) ?? stringValue(payload?.code);
+  return { message, ...(code ? { code } : {}) };
 }
 
 function stringValue(value: unknown): string | undefined {

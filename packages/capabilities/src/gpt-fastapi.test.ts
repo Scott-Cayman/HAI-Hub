@@ -5,6 +5,7 @@ const route = {
   channelId: "channel-1",
   baseUrl: "http://192.168.10.48:3061",
   apiKey: "cgpt_test_secret",
+  agentId: "agenthub-connector",
   taskMachine: "worker-test",
   taskName: "gpt_web_search"
 };
@@ -23,11 +24,12 @@ describe("GptFastApiClient", () => {
   it("creates an isolated multi-agent session with protected headers", async () => {
     const fetchImpl = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => Response.json({ id: "ses_123" }));
     const client = new GptFastApiClient(route, fetchImpl);
-    await expect(client.createSession({ title: "测试会话", agentId: "employee-v1" })).resolves.toEqual({ id: "ses_123" });
+    await expect(client.createSession({ title: "测试会话" })).resolves.toEqual({ id: "ses_123" });
     const [url, init] = fetchImpl.mock.calls[0]!;
     expect(url).toBe("http://192.168.10.48:3061/v1/sessions");
     expect((init?.headers as Record<string, string>).authorization).toBe("Bearer cgpt_test_secret");
-    expect(JSON.parse(String(init?.body))).toEqual({ title: "测试会话", agent_id: "employee-v1" });
+    expect((init?.headers as Record<string, string>)["x-agent-id"]).toBe("agenthub-connector");
+    expect(JSON.parse(String(init?.body))).toEqual({ title: "测试会话", agent_id: "agenthub-connector" });
   });
 
   it("normalizes session messages and attachments", async () => {
@@ -53,6 +55,16 @@ describe("GptFastApiClient", () => {
     await expect(new GptFastApiClient(route, fetchImpl).getIdentity()).rejects.toMatchObject({
       status: 401,
       message: expect.not.stringContaining("cgpt_test_secret")
+    });
+  });
+
+  it("turns multi-agent identity errors into an actionable configuration message", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      error: { type: "agent_not_found", code: "AGENT_NOT_FOUND", message: "Agent not found" }
+    }), { status: 404 }));
+    await expect(new GptFastApiClient(route, fetchImpl).getIdentity()).rejects.toMatchObject({
+      code: "AGENT_NOT_FOUND",
+      message: expect.stringContaining("先在 GPT-FastAPI 中创建并授权")
     });
   });
 

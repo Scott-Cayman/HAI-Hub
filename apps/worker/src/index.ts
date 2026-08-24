@@ -1248,19 +1248,22 @@ async function executeGptCapabilitiesIfRequested(input: ExecuteNodeInput, common
   for (const key of keys) {
     const channel = await resolveApiChannel("gpt_fastapi", key);
     if (!channel?.apiKey) throw new Error(`${key} 没有已启用且配置了 Project Token 的 GPT-FastAPI 渠道`);
+    const remoteAgentId = stringConfig(channel.config.agentId);
     const route: GptFastApiRoute = {
       channelId: channel.id,
       baseUrl: channel.baseUrl,
       apiKey: channel.apiKey,
+      ...(remoteAgentId ? { agentId: remoteAgentId } : {}),
       taskMachine: workerId,
       taskName: key,
-      timeoutMs: numericConfig(channel.config.timeoutMs, 240_000)
+      timeoutMs: numericConfig(channel.config.timeoutMs, 240_000),
+      imageTimeoutMs: numericConfig(channel.config.imageTimeoutMs, 720_000)
     };
     const agentKey = input.node.assigneeEmployeeVersionId ?? `node-${input.node.id}`;
     const scope = { channelId: channel.id, projectId: input.project.id, employeeVersionId: input.node.assigneeEmployeeVersionId ?? null, agentKey, capabilityKey: key };
     let session = await getGptCapabilitySession(scope);
     if (!session) {
-      const created = await new GptFastApiClient(route).createSession({ title: `${input.project.name} · ${input.node.name} · ${key}`, agentId: `agenthub-${agentKey}` });
+      const created = await new GptFastApiClient(route).createSession({ title: `${input.project.name} · ${input.node.name} · ${key}` });
       session = await saveGptCapabilitySession({ ...scope, remoteSessionId: created.id });
     }
 
@@ -1377,6 +1380,10 @@ function extensionForMime(value?: string | null) {
 
 function numericConfig(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function stringConfig(value: unknown) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function normalizePmTaskPlan(plan: z.infer<typeof pmTaskPlanSchema>, definition: ExecuteNodeInput["definition"], team: ExecuteNodeInput["team"]) {

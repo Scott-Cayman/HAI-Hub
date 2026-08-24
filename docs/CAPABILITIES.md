@@ -23,12 +23,12 @@
 | `gpt_knowledge_retrieval` | GPT 知识检索 | 基于项目上下文、会话历史和附件检索内部知识 |
 | `gpt_structured_output` | GPT 结构化输出 | 通过 Responses 接口生成并校验 JSON 对象 |
 
-管理员需要在“API 渠道”中新建 `GPT-FastAPI` 渠道，填写服务根地址和 Project Token，并选择上述五项能力。Token 只在服务端加密保存，列表接口与浏览器端不会返回明文。
+管理员需要在“API 渠道”中新建 `GPT-FastAPI` 渠道，填写服务根地址和 Project Token，并选择上述五项能力。多智能体 Project Token 还必须填写远端已注册并授权的 `Agent ID`；AgentHub 会同时发送 `X-Agent-ID` 并在创建 Session 时写入 `agent_id`。Token 只在服务端加密保存，列表接口与浏览器端不会返回明文。
 
 Worker 按“渠道 + 项目 + 员工版本（或节点）+ GPT 能力”持久化独立 `session_id`，同一智能体持续复用上下文，不同能力不共享 ChatGPT 网页对话。文件能力单文件限制 25 MB、每次最多 10 个、单次聚合最多 80 MB。正常情况下使用 GPT-FastAPI 的上传文件与 `file_ids`；若服务端返回已知的 `file_ids` 长度校验错误，文本类文件和 PDF 会在 AgentHub 内提取原文后继续交给 GPT 分析，并在成果中记录 `fileTransport: local_text_fallback`，不把降级路径伪装成远端附件成功。
 
 上线前可用下列命令做真实接口冒烟验收；脚本不会输出 Token，并在完成后删除测试会话和临时文件：
 
 ```bash
-GPT_FASTAPI_TOKEN='<Project Token>' pnpm test:gpt-smoke
+GPT_FASTAPI_TOKEN='<Project Token>' GPT_FASTAPI_AGENT_ID='<远端 Agent ID，多智能体项目必填>' pnpm test:gpt-smoke
 ```

@@ -164,12 +164,17 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
 
   const definition = workspace.data.definition;
   const employees = workspace.data.employees;
+  const soloMode = definition.metadata?.mode === "employee_solo";
   const snapshot = run.data;
   const statusByNode = Object.fromEntries(snapshot?.nodeRuns.map((nodeRun) => [nodeRun.nodeId, nodeRun.status]) ?? []) as Record<string, NodeRunStatus>;
   const assignedIds = new Set(definition.nodes.map((node) => node.assigneeEmployeeId).filter(Boolean));
   const projectEmployees = employees.filter((employee) => assignedIds.has(employee.id));
   const managerEmployee = projectEmployees.find((employee) => employee.id === definition.nodes.find((node) => node.nodeType === "manager")?.assigneeEmployeeId)
     ?? projectEmployees.find((employee) => employee.isProjectManager);
+  const soloEmployee = soloMode
+    ? projectEmployees.find((employee) => employee.id === definition.metadata?.soloEmployeeId) ?? projectEmployees[0]
+    : undefined;
+  const conversationEmployee = soloEmployee ?? managerEmployee;
   const currentNode = definition.nodes.find((node) => node.id === snapshot?.currentNodeId)
     ?? definition.nodes.find((node) => ["running", "waiting_human"].includes(statusByNode[node.id] ?? ""));
   const artifacts = [...(snapshot?.artifacts ?? [])].reverse();
@@ -210,7 +215,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
             <Link href="/projects" aria-label="返回项目列表"><ArrowLeft size={17} /></Link>
             <span className="project-space-icon"><FolderKanban size={20} /></span>
             <h1>{workspace.data.project.name}</h1>
-            <span className="project-space-version">工作流 V{workspace.data.version}</span>
+            <span className="project-space-version">{soloMode ? "单员工试运行" : `工作流 V${workspace.data.version}`}</span>
           </div>
           <section className={`project-space-run-summary is-${snapshot?.status ?? "draft"}`}>
             <div className="project-space-run-state"><span>{snapshot ? "CURRENT RUN" : "READY"}</span><strong>{snapshot ? (snapshot.status === "waiting_human" ? "等待你的判断" : snapshot.status === "paused" || snapshot.status === "pausing" ? runStatus(snapshot.status) : currentNode?.name ?? runStatus(snapshot.status)) : "等待启动"}</strong></div>
@@ -240,17 +245,17 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               </button>
             )}
             <button type="button" onClick={shareWorkspace}><Share2 size={15} /> 分享</button>
-            <div className="project-space-more"><button type="button" aria-label="更多操作" onClick={() => setMoreOpen((value) => !value)}><MoreHorizontal size={18} /></button>{moreOpen && <div><button type="button" onClick={downloadManifest}><Download size={14} /> 下载成果清单</button><Link href={`/projects/${projectId}/workflow`}><Layers3 size={14} /> 查看执行定义</Link></div>}</div>
+            <div className="project-space-more"><button type="button" aria-label="更多操作" onClick={() => setMoreOpen((value) => !value)}><MoreHorizontal size={18} /></button>{moreOpen && <div><button type="button" onClick={downloadManifest}><Download size={14} /> 下载成果清单</button><Link href={soloEmployee ? `/employees/${soloEmployee.id}` : `/projects/${projectId}/workflow`}><Layers3 size={14} /> {soloMode ? "查看员工配置" : "查看执行定义"}</Link></div>}</div>
           </div>
         </header>
 
         <main className="project-space-layout">
           <aside className="project-team-panel">
             <header>
-              <div><p>PROJECT TEAM</p><h2>项目员工</h2></div>
+              <div><p>{soloMode ? "SOLO EMPLOYEE" : "PROJECT TEAM"}</p><h2>{soloMode ? "本次执行员工" : "项目员工"}</h2></div>
               <span>{projectEmployees.length}</span>
             </header>
-            <p className="project-team-intro">这些员工已被指派到当前工作流，状态会随执行实时变化。</p>
+            <p className="project-team-intro">{soloMode ? "本次只由这位员工执行，模型、能力和员工版本均会写入运行记录。" : "这些员工已被指派到当前工作流，状态会随执行实时变化。"}</p>
             <div className="project-team-list">
               {projectEmployees.map((employee, index) => (
                 <ProjectEmployeeCard
@@ -265,7 +270,7 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
               {!projectEmployees.length && <div className="project-team-empty"><Bot size={24} /><strong>还没有项目员工</strong><span>请先在工作流中指派员工。</span></div>}
             </div>
             <footer>
-              <Link href={`/projects/${projectId}/workflow`}><UserRound size={15} /> 调整项目团队 <ChevronRight size={14} /></Link>
+              <Link href={soloEmployee ? `/employees/${soloEmployee.id}` : `/projects/${projectId}/workflow`}><UserRound size={15} /> {soloMode ? "查看员工配置" : "调整项目团队"} <ChevronRight size={14} /></Link>
             </footer>
           </aside>
 
@@ -312,13 +317,13 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
           </section>
 
           <aside className="project-manager-panel">
-            <header><div><p>PROJECT MANAGER</p><h2>PM 与你</h2></div><MessageSquareText size={19} /></header>
+            <header><div><p>{soloMode ? "DIRECT COLLABORATION" : "PROJECT MANAGER"}</p><h2>{soloMode ? "员工与你" : "PM 与你"}</h2></div><MessageSquareText size={19} /></header>
             <div className="project-manager-person">
-              <StudioAvatar name={managerEmployee?.name ?? "项目 PM"} avatar={managerEmployee?.avatar} tone={3} />
-              <div><strong>{managerEmployee?.name ?? "项目 PM"}</strong><span>组建团队、接收汇报与推进关键决策</span></div><i />
+              <StudioAvatar name={conversationEmployee?.name ?? "项目 PM"} avatar={conversationEmployee?.avatar} tone={3} />
+              <div><strong>{conversationEmployee?.name ?? "项目 PM"}</strong><span>{soloMode ? "直接接收任务、调用已装备能力并交付结果" : "组建团队、接收汇报与推进关键决策"}</span></div><i />
             </div>
             <div className="project-manager-messages" ref={messageListRef}>
-              {!managerFeed.length && <div className="project-manager-welcome"><Sparkles size={20} /><strong>PM 已经就位</strong><p>项目启动后，任务下放、员工递交、PM 验收和待你确认的事项都会主动显示在这里。</p></div>}
+              {!managerFeed.length && <div className="project-manager-welcome"><Sparkles size={20} /><strong>{soloMode ? `${conversationEmployee?.name ?? "员工"}已经就位` : "PM 已经就位"}</strong><p>{soloMode ? "发送一项具体任务，执行进度和交付结果会持续显示在这里。" : "项目启动后，任务下放、员工递交、PM 验收和待你确认的事项都会主动显示在这里。"}</p></div>}
               {managerFeed.map((item) => item.role === "progress" ? (
                 <div className={`project-progress-message is-${item.tone}`} key={item.id}>
                   <span>{item.tone === "success" ? <Check size={13} /> : item.tone === "warning" ? <TriangleAlert size={13} /> : item.tone === "danger" ? <XCircle size={13} /> : <Sparkles size={13} />}</span>
@@ -326,13 +331,13 @@ export function ProjectWorkspace({ projectId }: { projectId: string }) {
                 </div>
               ) : (
                 <div className={`project-chat-message is-${item.role}`} key={item.id}>
-                  <StudioAvatar name={item.role === "manager" ? managerEmployee?.name ?? "项目 PM" : "你"} avatar={item.role === "manager" ? managerEmployee?.avatar : null} tone={item.role === "manager" ? 3 : 1} />
-                  <div><header><strong>{item.role === "manager" ? managerEmployee?.name ?? "项目 PM" : "你"}</strong><span>{formatDate(item.createdAt)}</span></header><p>{item.content}</p></div>
+                  <StudioAvatar name={item.role === "manager" ? conversationEmployee?.name ?? "项目 PM" : "你"} avatar={item.role === "manager" ? conversationEmployee?.avatar : null} tone={item.role === "manager" ? 3 : 1} />
+                  <div><header><strong>{item.role === "manager" ? conversationEmployee?.name ?? "项目 PM" : "你"}</strong><span>{formatDate(item.createdAt)}</span></header><p>{item.content}</p></div>
                 </div>
               ))}
             </div>
             <div className="project-manager-composer">
-              <textarea value={chatText} onChange={(event) => setChatText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && chatText.trim() && !message.isPending) { event.preventDefault(); message.mutate(); } }} placeholder="发送消息给 PM…" rows={3} />
+              <textarea value={chatText} onChange={(event) => setChatText(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey && chatText.trim() && !message.isPending) { event.preventDefault(); message.mutate(); } }} placeholder={soloMode ? `发送补充要求给${conversationEmployee?.name ?? "员工"}…` : "发送消息给 PM…"} rows={3} />
               <input ref={fileInputRef} type="file" hidden accept={DOCUMENT_ACCEPT} onChange={(event) => { const file = event.target.files?.[0]; if (file) upload.mutate(file); event.currentTarget.value = ""; }} />
               <div><button type="button" aria-label="添加附件" disabled={upload.isPending} onClick={() => fileInputRef.current?.click()}>{upload.isPending ? <LoaderCircle className="spin" size={16} /> : <Paperclip size={17} />}</button><span>Enter 发送 · Shift+Enter 换行</span><button type="button" aria-label="发送消息" disabled={!chatText.trim() || message.isPending} onClick={() => message.mutate()}>{message.isPending ? <LoaderCircle className="spin" size={16} /> : <Send size={16} />}</button></div>
             </div>

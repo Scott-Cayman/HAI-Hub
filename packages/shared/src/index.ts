@@ -84,6 +84,92 @@ export type ProjectManagerAssignment = {
   role?: string;
 };
 
+export type EmployeeSoloAssignment = {
+  id: string;
+  versionId: string;
+  name: string;
+  role: string;
+  defaultTask: string;
+  outputRequirements?: string;
+  capabilityKeys: string[];
+};
+
+export function isEmployeeSoloWorkflow(definition: Pick<WorkflowDefinition, "metadata">) {
+  return definition.metadata?.mode === "employee_solo";
+}
+
+export function createEmployeeSoloWorkflow(
+  id: string,
+  employee: EmployeeSoloAssignment,
+  instruction: string,
+  capabilityKeys: string[]
+): WorkflowDefinition {
+  const outputArtifactType = capabilityKeys.some((key) => key === "image_generation" || key === "gpt_image_generation") ? "image" : "structured_data";
+  return {
+    schemaVersion: 1,
+    id,
+    name: `${employee.name} · 单员工试运行`,
+    version: 1,
+    settings: { executionMode: "sequential", maxNodeAttempts: 2 },
+    nodes: [
+      {
+        id: "solo-task",
+        nodeType: "agent_task",
+        name: employee.defaultTask || `${employee.name}任务`,
+        description: `由${employee.name}独立完成本次任务并沉淀真实成果。`,
+        assigneeEmployeeId: employee.id,
+        assigneeEmployeeVersionId: employee.versionId,
+        defaultInstruction: instruction,
+        customInstruction: instruction,
+        inputBindings: [],
+        requiredCapabilities: capabilityKeys,
+        requiresHumanConfirmation: false,
+        optional: false,
+        enabled: true,
+        position: { x: 260, y: 230 },
+        retryPolicy: { maxAttempts: 2, backoffMs: 1_000 },
+        metadata: {
+          soloEmployee: true,
+          inputArtifactType: "any",
+          outputArtifactType,
+          outputRequirements: employee.outputRequirements ?? ""
+        }
+      },
+      {
+        id: "deliverable",
+        nodeType: "deliverable",
+        name: "交付结果",
+        description: "归档本次单员工任务的真实产出与调用记录。",
+        assigneeEmployeeId: employee.id,
+        assigneeEmployeeVersionId: employee.versionId,
+        defaultInstruction: "汇总并归档上游员工的真实成果。",
+        inputBindings: [],
+        requiredCapabilities: [],
+        requiresHumanConfirmation: false,
+        optional: false,
+        enabled: true,
+        position: { x: 720, y: 230 },
+        retryPolicy: { maxAttempts: 1, backoffMs: 0 },
+        metadata: { inputArtifactType: outputArtifactType, outputArtifactType: "deliverable", soloDelivery: true }
+      }
+    ],
+    edges: [{
+      id: "edge-solo-task-deliverable",
+      sourceNodeId: "solo-task",
+      targetNodeId: "deliverable",
+      mappings: [{ sourcePath: "/content", targetPath: "/previous", required: true }],
+      metadata: { handoff: true }
+    }],
+    metadata: {
+      mode: "employee_solo",
+      soloEmployeeId: employee.id,
+      soloEmployeeVersionId: employee.versionId,
+      soloEmployeeName: employee.name,
+      organizationModel: "single_employee"
+    }
+  };
+}
+
 export function recommendedUnderstanding(brief: string, pmName = "统筹型 PM"): ProjectUnderstanding {
   return {
     projectType: "活动整合营销全案",

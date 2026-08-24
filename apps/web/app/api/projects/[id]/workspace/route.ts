@@ -1,5 +1,5 @@
 import { getLatestRunForProject, getProject, getWorkflowForProject, listCapabilities, listEmployees, listManagerMessages } from "@agenthub/db";
-import { upgradeWorkflowToProjectManager } from "@agenthub/shared";
+import { isEmployeeSoloWorkflow, upgradeWorkflowToProjectManager } from "@agenthub/shared";
 import { employeeCategory, isProjectManager } from "@/lib/employee-profile";
 import { jsonNotFound, routeError } from "@/lib/server";
 
@@ -12,7 +12,9 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     const capByKey = new Map(capabilities.map((item) => [item.key, item.name]));
     const pmId = typeof workflow.definition.metadata?.projectManagerEmployeeId === "string" ? workflow.definition.metadata.projectManagerEmployeeId : undefined;
     const pm = employees.find((employee) => employee.id === pmId && employee.version) ?? employees.find((employee) => isProjectManager(employee) && employee.status === "active" && employee.version);
-    const definition = upgradeWorkflowToProjectManager(workflow.definition, pm?.version ? { id: pm.id, versionId: pm.version.id, name: pm.name, role: pm.role } : undefined).definition;
+    const definition = isEmployeeSoloWorkflow(workflow.definition)
+      ? workflow.definition
+      : upgradeWorkflowToProjectManager(workflow.definition, pm?.version ? { id: pm.id, versionId: pm.version.id, name: pm.name, role: pm.role } : undefined).definition;
     return Response.json({
       project: { id: project.id, name: project.name, brief: project.brief, status: project.status },
       workflowId: workflow.workflowId,

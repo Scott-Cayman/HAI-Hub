@@ -1,6 +1,24 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowDefinition } from "@agenthub/agent-os";
-import { createRecommendedWorkflow, IDS, upgradeWorkflowToProjectManager } from "./index";
+import { createEmployeeSoloWorkflow, createRecommendedWorkflow, IDS, isEmployeeSoloWorkflow, upgradeWorkflowToProjectManager } from "./index";
+
+describe("single employee workflow", () => {
+  it("creates a focused employee-to-delivery workflow without a PM node", () => {
+    const workflow = createEmployeeSoloWorkflow("11111111-1111-4111-8111-111111111111", {
+      id: IDS.designer,
+      versionId: IDS.designerVersion,
+      name: "平面设计师",
+      role: "视觉设计",
+      defaultTask: "图片生成",
+      capabilityKeys: ["gpt_image_generation", "structured_output"]
+    }, "为新品发布会生成一张克制、真实的主视觉。", ["gpt_image_generation"]);
+    expect(isEmployeeSoloWorkflow(workflow)).toBe(true);
+    expect(workflow.nodes.map((node) => node.nodeType)).toEqual(["agent_task", "deliverable"]);
+    expect(workflow.nodes[0]?.requiredCapabilities).toEqual(["gpt_image_generation"]);
+    expect(workflow.nodes[1]?.metadata.inputArtifactType).toBe("image");
+    expect(workflow.edges).toHaveLength(1);
+  });
+});
 
 describe("PM-first project workflow", () => {
   it("creates one PM control layer above employee assignments", () => {

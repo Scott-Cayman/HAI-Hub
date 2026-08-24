@@ -66,7 +66,7 @@ import {
   updateRun
 } from "@agenthub/db";
 import { createModelAdapter, StructuredOutputError, type LogicalModelPolicy, type ModelProvider, type ModelRoute, type ModelStreamEvent, type StructuredInput } from "@agenthub/model-router";
-import { runtimeMode, sanitizeArtifactContentForPresentation } from "@agenthub/shared";
+import { isEmployeeSoloWorkflow, runtimeMode, sanitizeArtifactContentForPresentation } from "@agenthub/shared";
 import { LocalObjectStorageAdapter } from "@agenthub/storage";
 import { buildVisualAssetPrompt, resolveVisualPromptAdapter, type VisualPromptTarget } from "./visual-prompt";
 import { createCampaignDeck, type CampaignDeckImage } from "./campaign-deck";
@@ -176,7 +176,7 @@ async function executeRun(runId: string) {
   try {
     await stopAtRequestedCheckpoint(runId);
     await ensureRunTaskLedger(runId, bundle);
-    await initializePmTaskPlan(runId, bundle);
+    if (!isEmployeeSoloWorkflow(bundle.definition)) await initializePmTaskPlan(runId, bundle);
     await stopAtRequestedCheckpoint(runId);
     const context = bundle.run.context as {
       decisionAction?: string;
@@ -203,7 +203,12 @@ async function executeRun(runId: string) {
     } else {
       handle = await workflowRuntime.start({ runId, definition: bundle.definition });
     }
-    await finalizeRun(bundle.project.id, bundle.definition.nodes.length, handle);
+    await finalizeRun(
+      bundle.project.id,
+      bundle.definition.nodes.length,
+      handle,
+      isEmployeeSoloWorkflow(bundle.definition) ? String(bundle.definition.metadata.soloEmployeeName ?? "AI 员工") : undefined
+    );
   } catch (error) {
     if (error instanceof RuntimePauseSignal || (error instanceof Error && error.name === "RuntimePauseSignal")) {
       console.info(`[worker] run ${runId} paused at a durable checkpoint`);
@@ -249,16 +254,15 @@ async function ensureRunTaskLedger(runId: string, bundle: NonNullable<Awaited<Re
     const node = bundle.definition.nodes.find((item) => item.id === nodeId && item.enabled);
     return node ? [node] : [];
   });
+  const solo = isEmployeeSoloWorkflow(bundle.definition);
   return ensureProjectTaskLedger({
     runId,
     projectId: bundle.project.id,
-    projectTitle: `${bundle.project.name} · 完整项目 Task`,
+    projectTitle: solo ? `${bundle.project.name} · 单员工 Task` : `${bundle.project.name} · 完整项目 Task`,
     projectObjective: bundle.project.brief,
-    projectAcceptanceCriteria: [
-      "所有启用的工作环节均有真实成果或明确的人类决策记录",
-      "所有子 Task 均通过 PM 或人类验收",
-      "最终交付物可追溯到上游成果、执行员工与模型调用"
-    ],
+    projectAcceptanceCriteria: solo
+      ? ["员工必须产生非 Mock 的真实成果", "最终交付物可追溯到员工版本、能力与模型调用"]
+      : ["所有启用的工作环节均有真实成果或明确的人类决策记录", "所有子 Task 均通过 PM 或人类验收", "最终交付物可追溯到上游成果、执行员工与模型调用"],
     tasks: enabledNodes.map((node, index) => {
       const employee = node.assigneeEmployeeId ? employeeById.get(node.assigneeEmployeeId) : undefined;
       return {
@@ -479,7 +483,12 @@ async function executeRuntimeNode(input: RuntimeNodeExecutionInput) {
     const team = await listEmployees();
     const result = await executeNode({ node: input.node, runId: input.runId, nodeRunId: nodeRun.id, project: bundle.project, definition: bundle.definition, team, artifacts, context, pmRevisionFeedback: dispatchedTask?.acceptanceNote ?? "", ...(modelRoute ? { modelRoute } : {}), ...(employeeRuntime ? { employeeRolePrompt: employeeRuntime.version.rolePrompt } : {}) });
     const task = await submitProjectTask(input.runId, input.node.id, { artifactId: result.artifactId, nodeRunId: nodeRun.id });
-    if (input.node.nodeType === "manager") {
+    if (isEmployeeSoloWorkflow(bundle.definition)) {
+      await acceptProjectTask(input.runId, input.node.id, "单员工试运行成果已真实生成并保存，直接进入交付归档。", { artifactId: result.artifactId, nodeRunId: nodeRun.id, solo: true });
+      if (input.node.nodeType !== "deliverable") {
+        await addManagerMessage({ projectId: bundle.project.id, runId: input.runId, role: "manager", messageType: "task_accepted", content: `“${input.node.name}”已经完成，真实成果已保存并正在整理交付结果。`, metadata: { nodeId: input.node.id, artifactId: result.artifactId, acceptance: true, solo: true } });
+      }
+    } else if (input.node.nodeType === "manager") {
       await acceptProjectTask(input.runId, input.node.id, "PM 已完成项目规划或阶段统筹，并将结果写入任务台账。", { artifactId: result.artifactId, nodeRunId: nodeRun.id });
     } else {
       const acceptance = await evaluateTaskAcceptance({ ...input, nodeRunId: nodeRun.id, bundle, task, result });
@@ -601,13 +610,13 @@ async function recordHumanDecision(input: RuntimeHumanDecisionInput) {
   await appendRunEvent({ runId: input.runId, type: "NODE_COMPLETED", nodeKey: input.node.id, nodeRunId: waiting.id, payload: { nodeName: input.node.name, action: input.decision.action } });
 }
 
-async function finalizeRun(projectId: string, nodeCount: number, handle: RunHandle) {
+async function finalizeRun(projectId: string, nodeCount: number, handle: RunHandle, soloEmployeeName?: string) {
   await stopAtRequestedCheckpoint(handle.runId);
   if (handle.status === "completed") {
-    await completeProjectTaskLedger(handle.runId, "所有子 Task 均已通过 PM 或人类验收，项目闭环完成。");
+    await completeProjectTaskLedger(handle.runId, soloEmployeeName ? "员工任务与正式交付均已完成，单员工试运行闭环。" : "所有子 Task 均已通过 PM 或人类验收，项目闭环完成。");
     await updateRun(handle.runId, { status: "completed", context: {}, currentNodeKey: null, cursor: nodeCount, completedAt: new Date(), lockedAt: null, lockedBy: null });
     await appendRunEvent({ runId: handle.runId, type: "RUN_COMPLETED", payload: { artifactCount: (await listArtifacts(projectId, handle.runId)).length, runtime: "langgraph" } });
-    await addManagerMessage({ projectId, runId: handle.runId, role: "manager", messageType: "run_completed", content: "本次工作流已经完成。所有成果都已归档，并保留了员工版本、输入、流转来源和运行时检查点。", metadata: { runtime: "langgraph" } });
+    await addManagerMessage({ projectId, runId: handle.runId, role: "manager", messageType: "run_completed", content: soloEmployeeName ? `${soloEmployeeName}已完成本次任务。成果、模型调用和能力执行记录均已归档，可以直接打开交付结果查看。` : "本次工作流已经完成。所有成果都已归档，并保留了员工版本、输入、流转来源和运行时检查点。", metadata: { runtime: "langgraph", solo: Boolean(soloEmployeeName) } });
   }
   if (handle.status === "canceled") {
     await updateRun(handle.runId, { status: "canceled", context: {}, currentNodeKey: null, completedAt: new Date(), lockedAt: null, lockedBy: null });

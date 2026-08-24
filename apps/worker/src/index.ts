@@ -427,8 +427,11 @@ async function executeRuntimeNode(input: RuntimeNodeExecutionInput) {
   const order = topologicalSort(bundle.definition);
   const index = order.indexOf(input.node.id);
   const attempt = latest.nodeRuns.filter((item) => item.nodeKey === input.node.id).length + 1;
+  const runtimeCapabilityKeys = input.node.requiredCapabilities.some(isGptCapabilityKey)
+    ? [...input.node.requiredCapabilities.filter((key) => !isGptCapabilityKey(key)), "gpt_workspace"]
+    : input.node.requiredCapabilities;
   const [capabilityBindings, employeeRuntime] = await Promise.all([
-    getCapabilityBindings(input.node.assigneeEmployeeVersionId ?? null, input.node.requiredCapabilities),
+    getCapabilityBindings(input.node.assigneeEmployeeVersionId ?? null, runtimeCapabilityKeys),
     getEmployeeVersionRuntimeConfig(input.node.assigneeEmployeeVersionId ?? null)
   ]);
   const modelRoute = employeeRuntime ? toModelRoute(employeeRuntime.policy.provider, employeeRuntime.policy.modelId, employeeRuntime.policy.config, employeeRuntime.channel) : undefined;

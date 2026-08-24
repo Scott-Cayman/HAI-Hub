@@ -122,4 +122,5 @@ export class FileReadCapability implements CapabilityExecutor {
 
 export * from "./gpt-fastapi";
 export * from "./gpt-capabilities";
+export * from "./gpt-mcp";
 export * from "./metaso";

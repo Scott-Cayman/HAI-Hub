@@ -147,8 +147,8 @@ function recommendedCapabilities(employee: Employee) {
   const keys = employee.capabilities.map((item) => item.key);
   const role = `${employee.role} ${employee.defaultTask}`;
   const preference = /设计|视觉|图片|图像/.test(role)
-    ? ["gpt_image_generation", "image_generation", "gpt_structured_output", "structured_output"]
-    : ["gpt_structured_output", "structured_output", "gpt_web_search", "web_search"];
+    ? ["gpt_workspace", "image_generation", "structured_output"]
+    : ["gpt_workspace", "structured_output", "web_search"];
   const selected = preference.find((key) => keys.includes(key));
   return selected ? [selected] : [];
 }

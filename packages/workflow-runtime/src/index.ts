@@ -40,6 +40,15 @@ export class RuntimePauseSignal extends Error {
   }
 }
 
+export class RuntimeExternalRequestPendingError extends Error {
+  readonly retryable = false;
+
+  constructor(message: string, readonly remoteRequestId?: string) {
+    super(message);
+    this.name = "RuntimeExternalRequestPendingError";
+  }
+}
+
 export type CompiledWorkflow = {
   definition: WorkflowDefinition;
   order: string[];
@@ -355,6 +364,8 @@ export class LangGraphRuntimeAdapter implements WorkflowRuntimeAdapter {
               initialInterval: node.retryPolicy.backoffMs,
               jitter: false,
               retryOn: (error) => !(error instanceof RuntimePauseSignal)
+                && !(error instanceof RuntimeExternalRequestPendingError)
+                && !hasRetryDisabled(error)
             }
           }
         );
@@ -502,4 +513,9 @@ export class LangGraphRuntimeAdapter implements WorkflowRuntimeAdapter {
       visitedNodeIds: values.visitedNodeIds ?? []
     };
   }
+}
+
+function hasRetryDisabled(error: unknown) {
+  return typeof error === "object" && error !== null && "retryable" in error
+    && (error as { retryable?: unknown }).retryable === false;
 }

@@ -346,7 +346,12 @@ export async function getGptCapabilitySession(scope: GptCapabilitySessionScope) 
   return row;
 }
 
-export async function saveGptCapabilitySession(scope: GptCapabilitySessionScope & { remoteSessionId: string; providerThreadId?: string | null | undefined }) {
+export async function saveGptCapabilitySession(scope: GptCapabilitySessionScope & {
+  remoteSessionId: string;
+  remoteRequestId?: string | null | undefined;
+  remoteStatus?: string | null | undefined;
+  providerThreadId?: string | null | undefined;
+}) {
   const now = new Date();
   const [row] = await getDb().insert(schema.gptCapabilitySessions).values({
     channelId: scope.channelId,
@@ -355,6 +360,8 @@ export async function saveGptCapabilitySession(scope: GptCapabilitySessionScope 
     agentKey: scope.agentKey,
     capabilityKey: scope.capabilityKey,
     remoteSessionId: scope.remoteSessionId,
+    remoteRequestId: scope.remoteRequestId ?? null,
+    remoteStatus: scope.remoteStatus ?? null,
     providerThreadId: scope.providerThreadId ?? null,
     lastUsedAt: now,
     updatedAt: now
@@ -363,6 +370,8 @@ export async function saveGptCapabilitySession(scope: GptCapabilitySessionScope 
     set: {
       employeeVersionId: scope.employeeVersionId ?? null,
       remoteSessionId: scope.remoteSessionId,
+      ...(scope.remoteRequestId !== undefined ? { remoteRequestId: scope.remoteRequestId } : {}),
+      ...(scope.remoteStatus !== undefined ? { remoteStatus: scope.remoteStatus } : {}),
       ...(scope.providerThreadId !== undefined ? { providerThreadId: scope.providerThreadId } : {}),
       status: "active",
       lastUsedAt: now,

@@ -19,18 +19,11 @@ import {
   CapabilityRegistry,
   FileReadCapability,
   GPT_CAPABILITY_KEYS,
-  GptFastApiClient,
-  GptFileReadCapability,
-  GptImageGenerationCapability,
-  GptKnowledgeRetrievalCapability,
-  GptStructuredOutputCapability,
-  GptWebSearchCapability,
+  GptMcpClient,
   ImageGenerationCapability,
   MetaSoWebSearchCapability,
   StructuredOutputCapability,
-  type CapabilityResult,
-  type GptCapabilityKey,
-  type GptFastApiRoute,
+  type McpGptFileRef,
   type MetaSoSearchRoute
 } from "@agenthub/capabilities";
 import {
@@ -73,6 +66,7 @@ import { createCampaignDeck, type CampaignDeckImage } from "./campaign-deck";
 import { finalizePmAcceptance } from "./task-acceptance";
 import {
   LangGraphRuntimeAdapter,
+  RuntimeExternalRequestPendingError,
   RuntimePauseSignal,
   type RunHandle,
   type RuntimeHumanDecisionInput,
@@ -88,12 +82,7 @@ const capabilityRegistry = new CapabilityRegistry([
   new ImageGenerationCapability(storage),
   new MetaSoWebSearchCapability(),
   new StructuredOutputCapability(),
-  new FileReadCapability(uploadStorage),
-  new GptWebSearchCapability(),
-  new GptImageGenerationCapability(storage),
-  new GptFileReadCapability(),
-  new GptKnowledgeRetrievalCapability(),
-  new GptStructuredOutputCapability()
+  new FileReadCapability(uploadStorage)
 ]);
 const gptCapabilityKeys = new Set<string>(GPT_CAPABILITY_KEYS);
 const workflowRuntime = new LangGraphRuntimeAdapter({
@@ -1250,102 +1239,85 @@ function summarizeArtifactForResearch(artifact: ExecuteNodeInput["artifacts"][nu
 async function executeGptCapabilitiesIfRequested(input: ExecuteNodeInput, common: { projectId: string; runId: string; nodeRunId: string; runtimeMode: "real" }, previousIds: string[]) {
   const keys = input.node.requiredCapabilities.filter(isGptCapabilityKey);
   if (!keys.length) return undefined;
-  const files = await collectGptFiles(input);
+  void common;
+  const files = collectGptFileRefs(input);
   const prompt = buildGptPrompt(input);
-  const results: Array<{ key: GptCapabilityKey; result: CapabilityResult }> = [];
-
-  for (const key of keys) {
-    const channel = await resolveApiChannel("gpt_fastapi", key);
-    if (!channel?.apiKey) throw new Error(`${key} 没有已启用且配置了 Project Token 的 GPT-FastAPI 渠道`);
-    const remoteAgentId = stringConfig(channel.config.agentId);
-    const route: GptFastApiRoute = {
-      channelId: channel.id,
-      baseUrl: channel.baseUrl,
-      apiKey: channel.apiKey,
-      ...(remoteAgentId ? { agentId: remoteAgentId } : {}),
-      taskMachine: workerId,
-      taskName: key,
-      timeoutMs: numericConfig(channel.config.timeoutMs, 240_000),
-      imageTimeoutMs: numericConfig(channel.config.imageTimeoutMs, 720_000)
-    };
-    const agentKey = input.node.assigneeEmployeeVersionId ?? `node-${input.node.id}`;
-    const scope = { channelId: channel.id, projectId: input.project.id, employeeVersionId: input.node.assigneeEmployeeVersionId ?? null, agentKey, capabilityKey: key };
-    let session = await getGptCapabilitySession(scope);
-    if (!session) {
-      const created = await new GptFastApiClient(route).createSession({ title: `${input.project.name} · ${input.node.name} · ${key}` });
-      session = await saveGptCapabilitySession({ ...scope, remoteSessionId: created.id });
-    }
-
-    await appendRunEvent({ runId: input.runId, type: "CAPABILITY_STARTED", nodeKey: input.node.id, nodeRunId: input.nodeRunId, payload: { capability: key, provider: "gpt-fastapi", channelId: channel.id, sessionId: session.remoteSessionId } });
-    const capabilityInput = key === "gpt_file_read"
-      ? { prompt, title: `${input.project.name} · ${input.node.name}`, files }
-      : key === "gpt_knowledge_retrieval"
-        ? { prompt, title: `${input.project.name} · ${input.node.name}`, files }
-        : key === "gpt_structured_output"
-          ? { prompt, title: `${input.project.name} · ${input.node.name}`, instructions: input.employeeRolePrompt }
-          : { prompt, title: `${input.project.name} · ${input.node.name}` };
-    const result = await capabilityRegistry.execute(key, { ...common, gptRoute: route, gptSessionId: session.remoteSessionId }, capabilityInput);
-    const providerThreadId = typeof result.content.providerThreadId === "string" ? result.content.providerThreadId : undefined;
-    await saveGptCapabilitySession({ ...scope, remoteSessionId: session.remoteSessionId, ...(providerThreadId ? { providerThreadId } : {}) });
-    if (result.usage) await recordModelUsage({ runId: input.runId, nodeRunId: input.nodeRunId, provider: result.usage.provider, modelId: result.usage.modelId, promptTokens: result.usage.promptTokens, completionTokens: result.usage.completionTokens, imagesGenerated: result.usage.imagesGenerated, latencyMs: result.usage.latencyMs });
-    await appendRunEvent({ runId: input.runId, type: "CAPABILITY_COMPLETED", nodeKey: input.node.id, nodeRunId: input.nodeRunId, payload: { capability: key, provider: "gpt-fastapi", channelId: channel.id, sessionId: session.remoteSessionId, modelId: result.usage?.modelId, attachments: Array.isArray(result.content.attachments) ? result.content.attachments.length : 0 } });
-    results.push({ key, result });
-  }
-
-  const last = results.at(-1)!;
-  const image = [...results].reverse().find((item) => item.key === "gpt_image_generation" && item.result.storageKey);
-  const combinedContent = results.length === 1
-    ? last.result.content
-    : { title: `${input.project.name} · ${input.node.name}`, summary: summaryFromResult(last.result), capabilityResults: Object.fromEntries(results.map((item) => [item.key, item.result.content])), mode: "gpt_fastapi" };
-  if (image?.result.storageKey) {
-    return createArtifact({
+  const channel = await resolveApiChannel("gpt_fastapi", "gpt_structured_output");
+  if (!channel?.apiKey) throw nonRetryableError("GPT 工作台没有已启用且配置了 Project Token 的 GPT-FastAPI 渠道");
+  const scope = {
+    channelId: channel.id,
+    projectId: input.project.id,
+    employeeVersionId: input.node.assigneeEmployeeVersionId ?? null,
+    agentKey: `${input.node.assigneeEmployeeVersionId ?? `node-${input.node.id}`}:${input.runId}:${input.node.id}`,
+    capabilityKey: "gpt_workspace"
+  };
+  let session = await getGptCapabilitySession(scope);
+  const mcp = new GptMcpClient();
+  const started = Date.now();
+  if (!session?.remoteRequestId) {
+    await appendRunEvent({ runId: input.runId, type: "CAPABILITY_STARTED", nodeKey: input.node.id, nodeRunId: input.nodeRunId, payload: { capability: "gpt_workspace", provider: "mcp", channelId: channel.id, transport: "mcp" } });
+    const submitted = await mcp.submit({
       projectId: input.project.id,
       runId: input.runId,
       nodeRunId: input.nodeRunId,
-      title: String(image.result.content.title ?? `${input.project.name} · GPT 图像`),
-      artifactType: "gpt_image",
-      content: { ...combinedContent, storageKey: image.result.storageKey, isMock: false },
-      storageKey: image.result.storageKey,
-      mimeType: image.result.mimeType ?? "image/png",
-      inputArtifactIds: previousIds,
-      createdByEmployeeId: input.node.assigneeEmployeeId,
-      createdByEmployeeVersionId: input.node.assigneeEmployeeVersionId
+      ...(input.node.assigneeEmployeeVersionId ? { employeeVersionId: input.node.assigneeEmployeeVersionId } : {}),
+      ...(session?.remoteSessionId ? { taskId: session.remoteSessionId } : {}),
+      title: `${input.project.name} · ${input.node.name}`,
+      prompt,
+      files
     });
+    session = await saveGptCapabilitySession({ ...scope, remoteSessionId: submitted.taskId, remoteRequestId: submitted.requestId, remoteStatus: submitted.status });
+    await appendRunEvent({ runId: input.runId, type: "MODEL_STATUS", nodeKey: input.node.id, nodeRunId: input.nodeRunId, payload: { capability: "gpt_workspace", status: submitted.status, requestId: submitted.requestId, plannedSteps: submitted.plannedSteps, transport: "mcp", role: "employee", nodeName: input.node.name } });
   }
-  return createJsonArtifact({
-    projectId: input.project.id,
-    runId: input.runId,
-    nodeRunId: input.nodeRunId,
-    title: String(combinedContent.title ?? `${input.project.name} · ${input.node.name}`),
-    artifactType: results.length === 1 ? last.key : "gpt_capability_output",
-    content: { ...combinedContent, isMock: false },
-    inputArtifactIds: previousIds,
-    createdByEmployeeId: input.node.assigneeEmployeeId,
-    createdByEmployeeVersionId: input.node.assigneeEmployeeVersionId
-  });
+  if (!session.remoteRequestId) throw nonRetryableError("GPT 工作台请求标识未持久化，未进行重复提交");
+
+  const deadline = Date.now() + 480_000;
+  let lastStatus = session.remoteStatus ?? "queued";
+  while (Date.now() < deadline) {
+    const remote = await mcp.status({ taskId: session.remoteSessionId, requestId: session.remoteRequestId });
+    if (remote.status !== lastStatus) {
+      lastStatus = remote.status;
+      await saveGptCapabilitySession({ ...scope, remoteSessionId: session.remoteSessionId, remoteRequestId: session.remoteRequestId, remoteStatus: remote.status, ...(remote.providerThreadId ? { providerThreadId: remote.providerThreadId } : {}) });
+      await appendRunEvent({ runId: input.runId, type: "MODEL_STATUS", nodeKey: input.node.id, nodeRunId: input.nodeRunId, payload: { capability: "gpt_workspace", status: remote.status, requestId: remote.requestId, transport: "mcp", role: "employee", nodeName: input.node.name } });
+    }
+    if (remote.status === "completed") {
+      if (!remote.message?.trim()) throw nonRetryableError("GPT 工作台任务已完成，但没有返回可用正文");
+      await recordModelUsage({ runId: input.runId, nodeRunId: input.nodeRunId, provider: "gpt-fastapi", modelId: "catgpt-browser", promptTokens: 0, completionTokens: 0, imagesGenerated: 0, latencyMs: Date.now() - started });
+      await appendRunEvent({ runId: input.runId, type: "CAPABILITY_COMPLETED", nodeKey: input.node.id, nodeRunId: input.nodeRunId, payload: { capability: "gpt_workspace", provider: "mcp", requestId: remote.requestId, attachments: remote.attachments.length, transport: "mcp" } });
+      return createJsonArtifact({
+        projectId: input.project.id,
+        runId: input.runId,
+        nodeRunId: input.nodeRunId,
+        title: `${input.project.name} · ${input.node.name}`,
+        artifactType: "gpt_capability_output",
+        content: { title: `${input.project.name} · ${input.node.name}`, summary: remote.message, body: remote.message, attachments: remote.attachments, requestedCapabilities: keys, transport: "mcp", remoteRequestId: remote.requestId, isMock: false },
+        inputArtifactIds: previousIds,
+        createdByEmployeeId: input.node.assigneeEmployeeId,
+        createdByEmployeeVersionId: input.node.assigneeEmployeeVersionId
+      });
+    }
+    if (["failed", "unknown", "cancelled"].includes(remote.status)) {
+      throw nonRetryableError(`GPT 工作台任务状态为 ${remote.status}${remote.errorType ? `（${remote.errorType}）` : ""}；系统未自动重试，请在远端任务记录中核查后再决定是否重新执行`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  throw new RuntimeExternalRequestPendingError("GPT 工作台已等待 8 分钟，远端任务仍在进行。系统已保存 requestId 且不会重复提交；稍后可从该检查点继续查询。", session.remoteRequestId);
 }
 
-async function collectGptFiles(input: ExecuteNodeInput) {
-  const files: Array<{ filename: string; mimeType: string; bytes: Uint8Array }> = [];
-  let totalBytes = 0;
-  const add = async (source: LocalObjectStorageAdapter, storageKey: string, filename: string, mimeType?: string | null) => {
-    if (files.length >= 10 || files.some((item) => item.filename === filename)) return;
-    const metadata = await source.metadata(storageKey);
-    if (metadata.size > 25 * 1024 * 1024 || totalBytes + metadata.size > 80 * 1024 * 1024) return;
-    const value = await source.get(storageKey);
-    files.push({ filename: safeFilename(filename), mimeType: mimeType ?? value.contentType ?? "application/octet-stream", bytes: value.bytes });
-    totalBytes += value.bytes.byteLength;
-  };
-  if (input.project.briefStorageKey) {
-    try { await add(uploadStorage, input.project.briefStorageKey, `project-brief-${input.project.briefStorageKey.split("/").at(-1) ?? "file"}`); }
-    catch { /* The text brief is still included in the prompt. */ }
-  }
+function collectGptFileRefs(input: ExecuteNodeInput): McpGptFileRef[] {
+  const files: McpGptFileRef[] = [];
+  if (input.project.briefStorageKey) files.push({ source: "upload", storageKey: input.project.briefStorageKey, filename: `project-brief-${input.project.briefStorageKey.split("/").at(-1) ?? "file"}`, mimeType: "application/octet-stream" });
   for (const artifact of [...input.artifacts].reverse()) {
-    if (!artifact.storageKey) continue;
-    try { await add(storage, artifact.storageKey, `${artifact.title}.${extensionForMime(artifact.mimeType)}`, artifact.mimeType); }
-    catch { /* Missing historical objects do not block other usable files. */ }
+    if (!artifact.storageKey || files.length >= 10) continue;
+    files.push({ source: "artifact", storageKey: artifact.storageKey, filename: `${safeFilename(artifact.title)}.${extensionForMime(artifact.mimeType)}`, mimeType: artifact.mimeType ?? "application/octet-stream" });
   }
   return files;
+}
+
+function nonRetryableError(message: string) {
+  const error = new Error(message) as Error & { retryable: false };
+  error.retryable = false;
+  return error;
 }
 
 function buildGptPrompt(input: ExecuteNodeInput) {
@@ -1360,15 +1332,8 @@ function buildGptPrompt(input: ExecuteNodeInput) {
   return serialized.length <= 95_000 ? serialized : `${serialized.slice(0, 94_000)}\n[上下文因接口长度限制已截断]`;
 }
 
-function isGptCapabilityKey(value: string): value is GptCapabilityKey {
+function isGptCapabilityKey(value: string) {
   return gptCapabilityKeys.has(value);
-}
-
-function summaryFromResult(result: CapabilityResult) {
-  for (const key of ["summary", "answer", "extractedText"] as const) {
-    if (typeof result.content[key] === "string" && result.content[key].trim()) return result.content[key];
-  }
-  return "GPT 能力执行完成。";
 }
 
 function safeFilename(value: string) {
@@ -1389,10 +1354,6 @@ function extensionForMime(value?: string | null) {
 
 function numericConfig(value: unknown, fallback: number) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function stringConfig(value: unknown) {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
 function normalizePmTaskPlan(plan: z.infer<typeof pmTaskPlanSchema>, definition: ExecuteNodeInput["definition"], team: ExecuteNodeInput["team"]) {

@@ -159,6 +159,8 @@ export const gptCapabilitySessions = pgTable("gpt_capability_sessions", {
   agentKey: text("agent_key").notNull(),
   capabilityKey: text("capability_key").notNull(),
   remoteSessionId: text("remote_session_id").notNull(),
+  remoteRequestId: text("remote_request_id"),
+  remoteStatus: text("remote_status"),
   providerThreadId: text("provider_thread_id"),
   status: text("status").notNull().default("active"),
   lastUsedAt: timestamp("last_used_at", { withTimezone: true }).defaultNow().notNull(),

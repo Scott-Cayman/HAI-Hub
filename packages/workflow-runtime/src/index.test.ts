@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HumanDecision, WorkflowDefinition } from "@agenthub/agent-os";
-import { LangGraphRuntimeAdapter, RuntimePauseSignal } from "./index";
+import { LangGraphRuntimeAdapter, RuntimeExternalRequestPendingError, RuntimePauseSignal } from "./index";
 
 const runId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const nodeRunId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -170,6 +170,21 @@ describe("LangGraphRuntimeAdapter", () => {
     const handle = await runtime.start({ runId, definition: workflow });
     expect(handle.status).toBe("waiting_human");
     expect(briefAttempts).toBe(2);
+    await runtime.close();
+  });
+
+  it("never retries an external request whose remote state is still pending", async () => {
+    let attempts = 0;
+    const runtime = new LangGraphRuntimeAdapter({
+      hooks: {
+        executeNode: async () => {
+          attempts += 1;
+          throw new RuntimeExternalRequestPendingError("remote still running", "req-1");
+        }
+      }
+    });
+    await expect(runtime.start({ runId, definition: workflow })).rejects.toBeInstanceOf(RuntimeExternalRequestPendingError);
+    expect(attempts).toBe(1);
     await runtime.close();
   });
 

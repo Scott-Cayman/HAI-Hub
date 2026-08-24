@@ -22,6 +22,7 @@ type StageDraft = {
   sortOrder: number;
 };
 const iconMap = {
+  gpt_workspace: Blocks,
   web_search: Search,
   image_generation: Image,
   file_read: FileText,

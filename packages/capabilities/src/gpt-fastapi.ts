@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 
 export const GPT_CAPABILITY_KEYS = [
+  "gpt_workspace",
   "gpt_web_search",
   "gpt_image_generation",
   "gpt_file_read",
@@ -33,6 +34,21 @@ export type GptFastApiMessage = {
   message: string;
   providerThreadId?: string;
   attachments: GptFastApiAttachment[];
+};
+
+export type GptFastApiTask = {
+  taskId: string;
+  sessionId: string;
+  status: string;
+  providerThreadId?: string;
+};
+
+export type GptFastApiRequestStatus = {
+  requestId: string;
+  status: string;
+  result?: Record<string, unknown>;
+  errorType?: string;
+  providerThreadId?: string;
 };
 
 export class GptFastApiError extends Error {
@@ -74,6 +90,67 @@ export class GptFastApiClient {
     const id = stringValue(payload.id) ?? stringValue(payload.session_id);
     if (!id) throw new GptFastApiError("GPT-FastAPI 创建会话后未返回 session_id");
     return { id };
+  }
+
+  async createTask(input: { name: string; agentId?: string }): Promise<GptFastApiTask> {
+    const agentId = input.agentId?.trim() || this.route.agentId?.trim();
+    if (!agentId) throw new GptFastApiError("GPT-FastAPI Task 模式需要远端 Agent ID");
+    const payload = await this.requestJson("/v1/tasks", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: input.name.slice(0, 200), agent_id: agentId.slice(0, 120) })
+    });
+    const taskId = stringValue(payload.task_id) ?? stringValue(payload.id);
+    const sessionId = stringValue(payload.session_id);
+    if (!taskId || !sessionId) throw new GptFastApiError("GPT-FastAPI 创建 Task 后未返回 task_id/session_id");
+    return {
+      taskId,
+      sessionId,
+      status: stringValue(payload.status) ?? "idle",
+      ...(stringValue(payload.provider_thread_id) ? { providerThreadId: stringValue(payload.provider_thread_id)! } : {})
+    };
+  }
+
+  async getTask(taskId: string): Promise<GptFastApiTask> {
+    const payload = await this.requestJson(`/v1/tasks/${encodeURIComponent(taskId)}`, { method: "GET" }, 15_000);
+    const sessionId = stringValue(payload.session_id);
+    if (!sessionId) throw new GptFastApiError("GPT-FastAPI Task 缺少 session_id");
+    return {
+      taskId: stringValue(payload.task_id) ?? taskId,
+      sessionId,
+      status: stringValue(payload.status) ?? "unknown",
+      ...(stringValue(payload.provider_thread_id) ? { providerThreadId: stringValue(payload.provider_thread_id)! } : {})
+    };
+  }
+
+  async submitTaskMessage(input: { taskId: string; content: string; fileIds?: string[]; idempotencyKey: string }): Promise<{ requestId: string; status: string }> {
+    const payload = await this.requestJson(`/v1/tasks/${encodeURIComponent(input.taskId)}/messages`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "prefer": "respond-async",
+        "idempotency-key": input.idempotencyKey.slice(0, 200)
+      },
+      body: JSON.stringify({
+        content: input.content,
+        file_ids: (input.fileIds ?? []).slice(0, 10),
+        idempotency_key: input.idempotencyKey.slice(0, 200)
+      })
+    }, 30_000);
+    const requestId = stringValue(payload.request_id);
+    if (!requestId) throw new GptFastApiError("GPT-FastAPI 异步提交后未返回 request_id");
+    return { requestId, status: stringValue(payload.status) ?? "queued" };
+  }
+
+  async getRequestStatus(requestId: string): Promise<GptFastApiRequestStatus> {
+    const payload = await this.requestJson(`/v1/requests/${encodeURIComponent(requestId)}`, { method: "GET" }, 15_000);
+    return {
+      requestId: stringValue(payload.id) ?? stringValue(payload.request_id) ?? requestId,
+      status: stringValue(payload.status) ?? "unknown",
+      ...(isRecord(payload.result) ? { result: payload.result } : {}),
+      ...(stringValue(payload.error_type) ? { errorType: stringValue(payload.error_type)! } : {}),
+      ...(stringValue(payload.provider_thread_id) ? { providerThreadId: stringValue(payload.provider_thread_id)! } : {})
+    };
   }
 
   async deleteSession(sessionId: string): Promise<void> {
